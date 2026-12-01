@@ -96,7 +96,7 @@ tr.sub td{background:var(--card2);padding:14px 16px 16px}
 .price{font-weight:600;font-size:13.5px}
 .pct{display:inline-block;min-width:62px;text-align:right;padding:2px 6px;border-radius:5px;font-weight:600}
 .tag{display:inline-block;font-size:11px;font-weight:700;padding:1px 7px;border-radius:999px;color:#fff;white-space:nowrap}
-.tA{background:var(--a)}.tB{background:var(--b)}.tC{background:var(--c)}.tD{background:var(--d)}.tX{background:var(--x)}
+.tA{background:var(--a)}.tB{background:var(--b)}.tC{background:var(--c)}.tD{background:var(--d)}.tX{background:var(--x)}.tS{background:#0369a1}
 .score{display:inline-flex;align-items:center;gap:6px;cursor:help}
 .score .bar{width:44px;height:6px;border-radius:3px;background:var(--line);overflow:hidden}
 .score .bar i{display:block;height:100%;border-radius:3px}
@@ -190,7 +190,8 @@ footer{margin-top:28px;color:var(--mute);font-size:12px}
     <div><h3>Low float after a split</h3><p>A 1-for-30 split can leave ~1M shares outstanding. News moves that violently — and a shelf takedown usually follows.</p></div>
     <div><h3>Crowded short</h3><p>High short interest on a small float means good news forces covering. Short data is twice-monthly and lags.</p></div>
     <div><h3>Reading the meter</h3><p><b>Fuel</b> (6 pts): short interest, days to cover, float. <b>Spark</b> (4 pts): shorts losing money on rising volume, short-sale volume, a dated catalyst — all scaled down when few shares are short. <b>Brakes</b>: dilution filings and collapse signs subtract. The dot is confidence: filled = all inputs fresh, half = some missing or stale, empty = mostly guesswork.</p></div>
-    <div><h3>Pop +10%</h3><p>A separate 0–10 score for the chance of a 10%+ run inside five sessions, driven mostly by how often the stock has done exactly that in the last three months. It says a move is likely, not that it holds: these names often give it straight back.</p></div>
+    <div><h3>Pop +10%</h3><p>A separate 0–10 score for the chance of a 10%+ run inside five sessions, driven mostly by how often the stock has done exactly that in the last three months, minus how often it has fallen 15%+ instead. The first version only measured swings and its picks lost money, so since 01/12/2026 falls count against a name.</p></div>
+    <div><h3>Automatic screen</h3><p>Every sub-$5 US-listed stock with 10%+ of its float sold short and 300k+ shares a day, up to 300 names (tier S), re-priced about every two hours. Nobody has read their filings: treat them as leads, not picks.</p></div>
     <div><h3>The traps</h3><p>ATMs, equity lines, resale registrations, warrants and resetting converts. Red badges link to the actual EDGAR filings (S-1, S-3, F-1, 424B, EFFECT).</p></div>
   </div>
 </details>
@@ -238,9 +239,13 @@ footer{margin-top:28px;color:var(--mute);font-size:12px}
 </table>
 </div>
 <div id="cards" aria-label="Watchlist cards"></div>
+<div id="more" style="margin:10px 0"></div>
 
 <h2>Does the meter work? <span class="mute small" style="font-weight:400">automatic · every day's scores graded against the next 5 sessions</span></h2>
 <div class="box" id="audit"></div>
+
+<h2>Pretend money <span class="mute small" style="font-weight:400">automatic · would following the scores have made money?</span></h2>
+<div class="box" id="paper"></div>
 
 <h2>Post-catalyst track record <span class="mute small" style="font-weight:400">manual, for calibration</span></h2>
 <div class="tr" id="track"></div>
@@ -334,14 +339,15 @@ const FILTERS=[
 
 function build(){
   const st=LIVE?.stocks||{},fi=LIVE?.filings||{};
-  ROWS=WL.stocks.map(s=>{const q=st[s.ticker]||{};const price=q.price??null;
+  const ALL=[...WL.stocks,...((LIVE?.screened)||[]).filter(x=>!WL.stocks.some(s=>s.ticker===x.ticker))];
+  ROWS=ALL.map(s=>{const q=st[s.ticker]||{};const price=q.price??null;
     const items=(fi[s.ticker]?.items)||[];const seen=S.seen[s.ticker]||[];
     const newFilings=(S.seen[s.ticker]?items.filter(f=>!seen.includes(f.id||f.url)).length:0);
     const next=s.next||q.next_date||null;const label=s.next?s.next_label:(q.next_label||null);
     return {...s,...q,price,next,next_label:label,days_to_next:daysTo(next),hi_mult:price&&q.year_high?q.year_high/price:null,
       filings:items,cik:fi[s.ticker]?.cik,newFilings,hot:(q.chg_pct!=null&&Math.abs(q.chg_pct)>=20)||(q.rel_vol!=null&&q.rel_vol>=5)}});
   // first visit: everything counts as seen
-  WL.stocks.forEach(s=>{if(!S.seen[s.ticker]){S.seen[s.ticker]=((fi[s.ticker]?.items)||[]).map(f=>f.id||f.url)}});save();
+  ALL.forEach(s=>{if(!S.seen[s.ticker]){S.seen[s.ticker]=((fi[s.ticker]?.items)||[]).map(f=>f.id||f.url)}});save();
 }
 
 function filtered(){
@@ -418,9 +424,11 @@ function cardHTML(r){
    ${isOpen?detail(r):''}</article>`}
 
 const mq=matchMedia('(max-width:700px)');
+let showAll=false;const CAP=60;
 function render(){
-  const list=filtered();
-  $('#count').textContent=`Showing ${list.length} of ${ROWS.length}`;
+  const all=filtered(),list=showAll?all:all.slice(0,CAP);
+  $('#count').textContent=`Showing ${list.length} of ${all.length}${all.length<ROWS.length?` (${ROWS.length} in total)`:''}`;
+  $('#more').innerHTML=all.length>CAP?`<button class="btn" data-more>${showAll?`Show the top ${CAP} only`:`Show all ${all.length}`}</button>`:'';
   $('#reset').hidden=!(S.tiers.length||S.flt.length||query);
   const empty=`<div class="empty">Nothing matches these filters.${S.flt.includes('mine')&&!S.stars.length?' Star a ticker (☆) to build your list.':''} <button class="btn" data-reset>Reset filters</button></div>`;
   if(mq.matches){$('#cards').innerHTML=list.length?list.map(cardHTML).join(''):empty}
@@ -443,6 +451,7 @@ document.addEventListener('click',e=>{
   if(b=t.closest('[data-flt]')){const k=b.dataset.flt;S.flt=S.flt.includes(k)?S.flt.filter(x=>x!==k):[...S.flt,k];save();chips();render();return}
   if(t.closest('[data-reset]')||t.closest('#reset')){S.tiers=[];S.flt=[];query='';$('#q').value='';save();chips();render();return}
   if(b=t.closest('th[data-k] button')){const k=b.parentElement.dataset.k;S.sort=S.sort.k===k?{k,d:-S.sort.d}:{k,d:['ticker','tier','days_to_next'].includes(k)?1:-1};save();render();return}
+  if(t.closest('[data-more]')){showAll=!showAll;render();return}
   if(t.closest('[data-markseen]')){ROWS.forEach(r=>{S.seen[r.ticker]=r.filings.map(f=>f.id||f.url)});save();build();render();alerts();return}
   if(t.closest('[data-notify]')){if('Notification' in window)Notification.requestPermission().then(p=>{S.notify=p==='granted';save();alerts()});return}
   const tr=t.closest('tr.main');if(tr&&!t.closest('a,button,input,textarea')){const k=tr.dataset.t;open.has(k)?open.delete(k):open.add(k);render()}
@@ -507,6 +516,21 @@ function audit(){
   el.innerHTML=auditBlock(c,'Squeeze meter')+(pc?`<div style="height:18px"></div>`+auditBlock(pc,'Pop score'):'')+
   `<p class="mute small" style="margin:12px 0 0">Each session's closing scores are logged once and never edited${c.since?` (since ${dmy(c.since)}, ${c.days_logged} sessions)`:''}. "Ran" = the high of the next ${c.horizon} sessions was at least that far above the day's close. "Best gain" (median) assumes a perfect exit; "after" is the median close-to-close result, the honest one. Small sample, one watchlist, hand-picked names.</p>`;
 }
+function paper(){
+  const p=LIVE?.paper,el=$('#paper');if(!p){el.innerHTML='<span class="mute">No results yet.</span>';return}
+  const gbp=v=>(v<0?'−£':'£')+Math.abs(v).toLocaleString('en-GB'),pc=v=>v==null?'—':(v>0?'+':'')+v+'%';
+  const row=(name,sub,r)=>`<tr><td><b>${name}</b> <span class="mute">${sub}</span></td><td class="num">${r.days}</td><td class="num">${r.trades}</td><td class="num">${r.trades?gbp(r.staked):'—'}</td>
+    <td class="num" style="font-weight:700;color:${r.pnl>0?'var(--up)':r.pnl<0?'var(--down)':'inherit'}">${r.trades?gbp(r.pnl):'—'}</td><td class="num">${pc(r.avg)}</td><td class="num">${r.win==null?'—':r.win+'%'}</td><td class="num">${r.trades?pc(r.worst)+' / '+pc(r.best):'—'}</td></tr>`;
+  const rows=[row('Top '+p.k+' by squeeze meter','each day',p.squeeze),row('Top '+p.k+' by pop score','new version, from 01/12/2026',p.pop),
+    row('Top '+p.k+' by pop score','old version, retired',p.pop_v2),row('Every name','the "do nothing clever" benchmark',p.all)];
+  const sq=p.squeeze,al=p.all;let v;
+  if(sq.days<20)v=`Only ${sq.days} finished session${sq.days===1?'':'s'} so far. Under 20 sessions this is mostly luck either way, so don't read much into it yet.`;
+  else if(sq.pnl>0&&sq.avg>al.avg)v=`So far the squeeze meter's top picks made money and beat buying everything (${pc(sq.avg)} vs ${pc(al.avg)} per trade).`;
+  else v=`So far following the squeeze meter would have ${sq.pnl<0?'lost money':'made money but not beaten buying everything'} (${pc(sq.avg)} per trade vs ${pc(al.avg)} for every name).`;
+  el.innerHTML=`<div style="overflow-x:auto"><table class="audit"><thead><tr><th>Strategy</th><th class="num">Sessions</th><th class="num">Trades</th><th class="num">Put in</th><th class="num">Profit / loss</th><th class="num">Avg trade</th><th class="num">Winners</th><th class="num">Worst / best</th></tr></thead><tbody>${rows.join('')}</tbody></table></div>
+  <p class="small" style="margin:10px 0 0"><b>${v}</b></p>
+  <p class="mute small" style="margin:8px 0 0">Each session, £${p.stake} goes into each of the top ${p.k} names at the closing price (avoid tier excluded) and is sold at the close ${LIVE.calibration?.horizon||5} sessions later, minus ${p.cost_pct}% for the bid-ask spread. Bets overlap, so this is a running total of separate £${p.stake} bets, not an account balance. A session counts once all its picks have finished. Not investment advice.</p>`;
+}
 function freshness(){
   if(!LIVE?.updated_at){$('#upd').textContent='Live data not generated yet — showing notes only';$('#dot').classList.add('stale');return}
   const d=new Date(LIVE.updated_at);const f=new Intl.DateTimeFormat('en-GB',{timeZone:'Europe/London',day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}).formatToParts(d);
@@ -524,7 +548,7 @@ async function load(first){
   const bust='?v='+Date.now();
   const [wl,live]=await Promise.all([fetch('data/watchlist.json'+bust).then(r=>r.json()),fetch('data/live.json'+bust).then(r=>r.ok?r.json():null).catch(()=>null)]);
   WL=wl;LIVE=live;if(wl.about)$('#about').textContent=wl.about;
-  build();if(first)chips();render();calendar();track();audit();movers();freshness();alerts();
+  build();if(first)chips();render();calendar();track();audit();paper();movers();freshness();alerts();
 }
 load(true).catch(e=>{$('#upd').textContent='Could not load data: '+e.message});
 setInterval(()=>{if(!document.hidden)load(false).catch(()=>{})},5*60e3);

@@ -4,6 +4,7 @@ Live at https://squeeze.thisisfed.xyz
 
 An auto-updating watchlist of sub-$5 US exchange-listed stocks (the kind tradable on Robinhood UK), each with a catalyst, the key risk, the next dated trigger and the SEC filings that signal dilution.
 
+- **Automatic screen** (tier S): every sub-$5 US-exchange stock with 10%+ of its float sold short and 300k+ shares a day, up to 300 names, most-shorted first. Priced in one batch about every two hours (and always once after the close, so all of them are logged); float/short details come from a rotating per-name lookup cached in `data/state.json`. Names that drop out of the screen are still priced until their logged scores are graded, so collapses can't vanish from the record. Unvetted: leads, not picks.
 - **Hand-curated:** `data/watchlist.json` — tickers, tiers, notes, `next` catalyst dates, the calendar and the post-catalyst track record.
 - **Automatic** (`scripts/update.py` → `data/live.json`, `og.png`):
   - delayed price, day / 5-day change, relative volume, 30-day price + volume series (Yahoo via `yfinance`)
@@ -15,7 +16,8 @@ An auto-updating watchlist of sub-$5 US exchange-listed stocks (the kind tradabl
     - spark: shorts under water on rising volume (2), short-sale volume (1), dated catalyst (1) — scaled down when few shares are short
     - brakes: dilution filings (to −3), collapse signs (to −1.5); avoid-tier names are capped at 2
     - hygiene: stale short data earns half credit, reverse splits after the short-interest date are adjusted for, disagreeing sources use the lower figure, intraday volume is projected to a full day, and a failed Yahoo fetch falls back to the last good values
-  - the **pop score**: 0–10 for the chance of a +10% run within five sessions — the stock's own 3-month habit of doing so (4), recent daily swings (2), volume (2), catalyst within days (1.5), small float (0.5), minus fresh offering prospectuses
+  - the **pop score** (v3, 01 12 2026): 0–10 for the chance of a +10% run within five sessions, net of sinking — up habit (4), daily swings (1), volume on a rising price (2.5), catalyst within days (2), small float (0.5); minus how often it fell 15%+ in five sessions (to −3), a steep downtrend (−1) and fresh offering prospectuses. v2 rewarded swings alone and its top picks lost ~25% in five sessions; its audit restarts with v3
+  - **pretend money**: each session £100 into each of the top 5 by each score (and into every name, as the benchmark), sold five sessions later, minus 1% spread — the running profit or loss is on the page
   - a self-audit (both scores): each session's scores are logged once to `data/state.json` (committed by the workflow) and graded against the next 5 sessions; the page shows the result, good or bad
   - a scan of the day's sub-$5 movers on US exchanges with red flags
   - a social preview image of the top setups

@@ -5,7 +5,8 @@
   "B": "Low float after split",
   "C": "Sub-$1 squeeze / turnaround",
   "D": "$1–5 liquid",
-  "X": "Avoid / blocked"
+  "X": "Avoid / blocked",
+  "S": "Automatic screen (unvetted)"
  },
  "calendar": [
   {
@@ -354,7 +355,7 @@
    "next_label": null
   }
  ],
- "about": "Sub-$5 US-listed names scored 0–10 for short-squeeze potential, shown next to the dilution evidence most penny-stock lists leave out — and graded against what actually happened next.",
+ "about": "Sub-$5 US-listed names scored 0–10 for short-squeeze potential: a hand-picked list plus an automatic screen of every heavily shorted one, shown next to the dilution evidence most penny-stock lists leave out, and graded against what actually happened next, including in pretend money.",
  "track_record": [
   {
    "ticker": "INO",

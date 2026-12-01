@@ -239,6 +239,8 @@ def squeeze_score(s: dict, q: dict, filings: list[dict], today: date) -> dict:
 
 # ---------------------------------------------------------------- the pop score
 POP_HIT = 10.0   # % gain within HORIZON that counts as "it popped"
+POP_MODEL = 3    # v3 (01 12 2026): counts how often the stock falls hard too; v2 only counted swings
+POP_DROP = 15.0  # % fall, close to close over HORIZON, that counts against a name
 
 
 def pop_base_rate(series, horizon: int = HORIZON, thr: float = POP_HIT) -> float | None:
@@ -255,6 +257,16 @@ def pop_base_rate(series, horizon: int = HORIZON, thr: float = POP_HIT) -> float
     return hits / n * 100
 
 
+def drop_rate(series, horizon: int = HORIZON, thr: float = POP_DROP) -> float | None:
+    """Share of past windows (%) that ended at least `thr`% below where they started (close to close)."""
+    closes = [r[1] for r in series]
+    n = len(closes) - horizon
+    if n < 20:
+        return None
+    hits = sum(1 for i in range(n) if closes[i] and closes[i + horizon] and closes[i + horizon] / closes[i] - 1 <= -thr / 100)
+    return hits / n * 100
+
+
 def avg_abs_move(series, days: int = 10) -> float | None:
     """Average absolute daily close-to-close move (%) over the last `days` sessions."""
     closes = [r[1] for r in series[-(days + 1):] if r[1]]
@@ -264,37 +276,46 @@ def avg_abs_move(series, days: int = 10) -> float | None:
 
 
 def pop_score(s: dict, q: dict, filings: list[dict], series, today: date) -> dict:
-    """0-10: how likely a +10% run is within the next five sessions.
+    """0-10: how likely a +10% run is within the next five sessions, net of how often the stock sinks instead.
 
-    Independent of the squeeze meter: it asks 'will it move', not 'are shorts trapped'.
-    Habit 4 (how often this stock has done it lately) · recent daily swings 2 · volume waking up 2 ·
-    catalyst within days 1.5 · small float 0.5 · minus fresh offering prospectuses.
+    v2 rewarded any stock that moved a lot. Its own audit (12-23 11 2026) showed the top-ranked third did touch +20%
+    more often, but ended five sessions later down 25% (median). Swinging is not rising, so v3:
+    Up habit 4 · daily swings 1 · volume on a rising price 2.5 · catalyst 2 · small float 0.5
+    Brakes: down habit (5-day falls of 15%+) to -3 · steep downtrend -1 · fresh offering prospectuses to -1.5
     """
     parts: list[list] = []
     rate = pop_base_rate(series)
-    parts.append(["Habit", 4 * ramp(rate, 10, 60),
+    parts.append(["Up habit", 4 * ramp(rate, 10, 60),
                   f"ran 10%+ in {rate:.0f}% of 5-day windows, last 3 months" if rate is not None else "too little history", 4])
 
+    down = drop_rate(series)
+    parts.append(["Down habit", -3 * ramp(down, 10, 50),
+                  f"fell {POP_DROP:.0f}%+ in {down:.0f}% of 5-day windows" if down is not None else "too little history", 0])
+
     swing = avg_abs_move(series)
-    parts.append(["Daily swings", 2 * ramp(swing, 2, 8),
-                  f"{swing:.1f}% average daily move, 10 days" if swing is not None else "unknown", 2])
+    parts.append(["Daily swings", ramp(swing, 2, 8),
+                  f"{swing:.1f}% average daily move, 10 days" if swing is not None else "unknown", 1])
 
     rv, chg, chg5 = q.get("rel_vol"), q.get("chg_pct"), q.get("chg_5d")
     rising = (chg or 0) > 0 or (chg5 or 0) > 0
-    vol = 2 * ramp(math.log(rv), math.log(1.2), math.log(5)) if rv and rv > 0 else 0.0
-    if not rising:
-        vol *= 0.5
-    parts.append(["Volume", vol, (f"{rv:.1f}× normal" + ("" if rising else ", price falling (half credit)")) if rv is not None else "unknown", 2])
+    vol = 2.5 * ramp(math.log(rv), math.log(1.2), math.log(5)) if rv and rv > 0 and rising else 0.0
+    parts.append(["Volume", vol, (f"{rv:.1f}× normal" + ("" if rising else " on a falling price (no credit)")) if rv is not None else "unknown", 2.5])
 
     d = days_until(s.get("next") or q.get("earnings_date"), today)
     cat = 0.0
     if d is not None and d >= 0:
-        cat = 1.5 if d <= 1 else 1.2 if d <= 3 else 1.0 if d <= 5 else 0.5 if d <= 10 else 0
-    parts.append(["Catalyst", cat, f"in {d} days" if d is not None and d >= 0 else "none dated", 1.5])
+        cat = 2 if d <= 1 else 1.6 if d <= 3 else 1.3 if d <= 5 else 0.6 if d <= 10 else 0
+    parts.append(["Catalyst", cat, f"in {d} days" if d is not None and d >= 0 else "none dated", 2])
 
     fl = q.get("float_shares") or q.get("shares")
     parts.append(["Small float", 0.5 * ramp(math.log10(100e6 / fl), 0, math.log10(50)) if fl else 0.0,
                   f"{fl / 1e6:.1f}M shares" if fl else "unknown", 0.5])
+
+    closes = [r[1] for r in series[-20:] if r[1]]
+    price, m1 = q.get("price") or (closes[-1] if closes else None), q.get("chg_1m")
+    sinking = bool(closes and price and m1 is not None and price < sum(closes) / len(closes) and m1 <= -25)
+    parts.append(["Downtrend", -1.0 if sinking else 0.0,
+                  f"{m1:+.0f}% in a month, below its 20-day average" if sinking else "none", 0])
 
     recent = [f for f in filings if f["form"].startswith("424B") and (days_until(f.get("date"), today) or -99) >= -7]
     parts.append(["Shares being sold", max(-0.75 * len(recent), -1.5), f"{len(recent)} offering prospectus(es) in 7 days", 0])
@@ -303,7 +324,7 @@ def pop_score(s: dict, q: dict, filings: list[dict], series, today: date) -> dic
     for p in parts:
         p[1] = round(p[1], 2)
     return {"pop": round(total, 1), "pop_parts": parts, "pop_rate": round(rate, 1) if rate is not None else None,
-            "pop_known": rate is not None}
+            "pop_known": rate is not None, "pop_model": POP_MODEL}
 
 
 # ---------------------------------------------------------------- FINRA daily short volume
@@ -342,12 +363,20 @@ def new_state() -> dict:
 
 
 def record_day(state: dict, bar_date: str, scores: dict[str, list]) -> bool:
-    """Log one completed session's scores. Never rewrites a day already logged."""
-    if not scores or any(d["d"] == bar_date for d in state["days"]):
+    """Log one completed session's scores. A score already logged is never rewritten; names not yet logged for
+    that day (the automatic screen is priced on its own, slower cycle) are added, as long as the models match."""
+    if not scores:
         return False
-    state["days"].append({"d": bar_date, "m": MODEL, "s": scores, "o": {}})
-    state["days"].sort(key=lambda d: d["d"])
-    return True
+    day = next((d for d in state["days"] if d["d"] == bar_date), None)
+    if day is None:
+        state["days"].append({"d": bar_date, "m": MODEL, "pm": POP_MODEL, "s": scores, "o": {}})
+        state["days"].sort(key=lambda d: d["d"])
+        return True
+    if day.get("m") != MODEL or day.get("pm", 2) != POP_MODEL:
+        return False
+    new = {t: v for t, v in scores.items() if t not in day["s"]}
+    day["s"].update(new)
+    return bool(new)
 
 
 def split_safe(ser: list, split: dict | None) -> list:
@@ -407,15 +436,18 @@ def calibration(state: dict, col: int = 0, hit: float = HIT) -> dict:
     """How logged scores have actually played out. col 0 = squeeze meter, col 2 = pop score."""
     def has(sc):
         return len(sc) > col and sc[col] is not None
-    rows = [(sc[col], day["o"][t]) for day in state["days"] if day.get("m") == MODEL
+
+    def ok(day):
+        return day.get("m") == MODEL and (col != 2 or day.get("pm", 2) == POP_MODEL)
+    rows = [(sc[col], day["o"][t]) for day in state["days"] if ok(day)
             for t, sc in day["s"].items() if t in day["o"] and has(sc)]
-    logged = [d for d in state["days"] if d.get("m") == MODEL and any(has(sc) for sc in d["s"].values())]
+    logged = [d for d in state["days"] if ok(d) and any(has(sc) for sc in d["s"].values())]
     buckets = [{"label": label, "lo": lo, **_grade([o for s, o in rows if lo <= s < hi], hit)}
                for label, lo, hi in BUCKETS]
     # Scale-free check: each day, did the top third of the list do better than the bottom third?
     top, bottom = [], []
     for day in state["days"]:
-        if day.get("m") != MODEL:
+        if not ok(day):
             continue
         ranked = sorted(((sc[col], t) for t, sc in day["s"].items() if t in day["o"] and has(sc)),
                         key=lambda x: (-x[0], x[1]))
@@ -426,6 +458,36 @@ def calibration(state: dict, col: int = 0, hit: float = HIT) -> dict:
     thirds = [{"label": "Top third", **_grade(top, hit)}, {"label": "Bottom third", **_grade(bottom, hit)}]
     return {"model": MODEL, "horizon": HORIZON, "hit_pct": hit, "settled": len(rows),
             "days_logged": len(logged), "since": logged[0]["d"] if logged else None, "buckets": buckets, "thirds": thirds}
+
+
+def paper(state: dict, col: int | None, k: int = 5, stake: float = 100.0, cost_pct: float = 1.0,
+          skip: set | None = None, pop_model: int | None = None) -> dict:
+    """Pretend money: each logged session, put `stake` into each of the top `k` names by a score (or into every
+    name when col is None), sell at the close HORIZON sessions later. `cost_pct` is taken off each round trip for
+    the bid-ask spread, which is wide on these names. Positions overlap, so this is a total of separate bets, not a
+    compounding account."""
+    skip = skip or set()
+    trades, days = [], 0
+    for day in state["days"]:
+        if day.get("m") != MODEL or (col == 2 and day.get("pm", 2) != (pop_model or POP_MODEL)):
+            continue
+        cands = [(sc[col] if col is not None else 0.0, t) for t, sc in day["s"].items()
+                 if t not in skip and (col is None or (len(sc) > col and sc[col] is not None))]
+        if col is not None:
+            cands = sorted(cands, key=lambda x: (-x[0], x[1]))[:k]
+        if not cands:
+            continue
+        if any(t not in day["o"] for _, t in cands):
+            continue  # judge a day only once every pick on it has finished its five sessions
+        days += 1
+        trades += [day["o"][t][1] - cost_pct for _, t in cands]
+    if not trades:
+        return {"days": 0, "trades": 0, "staked": 0, "back": 0, "pnl": 0, "avg": None, "median": None, "win": None, "worst": None, "best": None}
+    back = sum(stake * (1 + r / 100) for r in trades)
+    return {"days": days, "trades": len(trades), "staked": round(stake * len(trades)), "back": round(back),
+            "pnl": round(back - stake * len(trades)), "avg": round(sum(trades) / len(trades), 1),
+            "median": round(median(trades), 1), "win": round(sum(1 for r in trades if r > 0) / len(trades) * 100),
+            "worst": round(min(trades), 1), "best": round(max(trades), 1)}
 
 
 def use_cache(q: dict, cached: dict | None, today: date) -> str | None:

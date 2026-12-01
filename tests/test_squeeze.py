@@ -243,3 +243,59 @@ class HistoryRow(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PopV3AndPaper(unittest.TestCase):
+    def sawtooth(self):
+        # pops 12% then bleeds 20% over the next 4 sessions: swings a lot, goes nowhere good
+        out, c = [], 1.0
+        for i in range(60):
+            c *= 1.12 if i % 5 == 0 else 0.92
+            out.append((f"d{i:02d}", c, c))
+        return out
+
+    def climber(self):
+        out, c = [], 1.0
+        for i in range(60):
+            c *= 1.12 if i % 5 == 0 else 1.0
+            out.append((f"d{i:02d}", c, c))
+        return out
+
+    def test_a_stock_that_pops_then_sinks_scores_below_one_that_holds_its_gains(self):
+        q = {"rel_vol": 2.0, "chg_pct": 1.0, "float_shares": 5e6}
+        sink = sq.pop_score({}, q, [], self.sawtooth(), TODAY)
+        hold = sq.pop_score({}, q, [], self.climber(), TODAY)
+        self.assertGreater(sq.drop_rate(self.sawtooth()), 50)
+        self.assertEqual(sq.drop_rate(self.climber()), 0.0)
+        self.assertLess(sink["pop"], hold["pop"] - 2.5)
+        self.assertAlmostEqual(sum(p[1] for p in sink["pop_parts"]), sink["pop"], delta=0.06)
+
+    def test_volume_on_a_falling_price_earns_nothing(self):
+        up = sq.pop_score({}, {"rel_vol": 4.0, "chg_pct": 3.0}, [], self.climber(), TODAY)
+        down = sq.pop_score({}, {"rel_vol": 4.0, "chg_pct": -3.0, "chg_5d": -9.0}, [], self.climber(), TODAY)
+        vol = lambda r: next(p[1] for p in r["pop_parts"] if p[0] == "Volume")
+        self.assertGreater(vol(up), 1.5)
+        self.assertEqual(vol(down), 0.0)
+
+    def test_screen_names_merge_into_a_logged_day_without_rewriting(self):
+        st = sq.new_state()
+        sq.record_day(st, "2026-12-01", {"AAA": [5.0, 90, 4.0]})
+        self.assertTrue(sq.record_day(st, "2026-12-01", {"AAA": [9.0, 90, 9.0], "ZZZ": [7.0, 50, 2.0]}))
+        self.assertEqual(st["days"][0]["s"], {"AAA": [5.0, 90, 4.0], "ZZZ": [7.0, 50, 2.0]})
+        self.assertFalse(sq.record_day(st, "2026-12-01", {"ZZZ": [1.0, 50, 1.0]}))
+        old = {"d": "2026-11-30", "m": sq.MODEL, "s": {"AAA": [1.0, 90, 1.0]}, "o": {}}  # logged by pop v2
+        st["days"].insert(0, old)
+        self.assertFalse(sq.record_day(st, "2026-11-30", {"NEW": [1.0, 90, 1.0]}))
+
+    def test_paper_money(self):
+        st = sq.new_state()
+        sq.record_day(st, "2026-12-01", {f"T{i}": [float(i), 90, float(i)] for i in range(8)})
+        st["days"][0]["o"] = {f"T{i}": [10.0, float(i * 10 - 30)] for i in range(8)}  # T7 +40%, T0 -30%
+        top = sq.paper(st, 0, k=2, stake=100, cost_pct=1.0)
+        self.assertEqual((top["trades"], top["staked"], top["back"], top["pnl"]), (2, 200, 268, 68))  # +39%, +29%
+        every = sq.paper(st, None, cost_pct=0.0)
+        self.assertEqual((every["trades"], every["pnl"]), (8, 40))  # -30..+40 averages +5%
+        self.assertEqual(sq.paper(st, 0, k=2, skip={"T7"})["trades"], 2)
+        del st["days"][0]["o"]["T6"]  # a pick still open: the day is not judged yet
+        self.assertEqual(sq.paper(st, 0, k=2)["trades"], 0)
+        self.assertEqual(sq.paper(st, 2, k=2, pop_model=2)["trades"], 0)  # other pop model: ignored

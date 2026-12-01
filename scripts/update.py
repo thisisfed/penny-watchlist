@@ -39,6 +39,13 @@ DILUTION_FORMS = ("S-1", "S-3", "F-1", "F-3", "424B", "EFFECT")
 FILING_LOOKBACK_DAYS = 30
 US_EXCHANGES = ["NMS", "NGM", "NCM", "NYQ", "ASE", "PCX"]
 
+# The automatic screen: every sub-$5 US-listed stock with a crowded short side and enough trading to matter.
+UNIVERSE_MAX = 300          # names kept from the screen, most-shorted first
+SCAN_EVERY_MIN = 110        # the screen is priced every ~2 hours, not every run, to stay under Yahoo's limits
+INFO_BUDGET = 45            # slow per-name float/short lookups per scan run (rotated; cached in state.json)
+INFO_REFRESH_DAYS = 3
+PAPER = {"k": 5, "stake": 100, "cost_pct": 1.0}   # pretend money: £100 in each of the top 5, 1% spread per trip
+
 
 def clean(v):
     """Make numbers JSON-safe (no NaN/inf)."""
@@ -164,6 +171,97 @@ def fetch_prices(tickers: list[str], errors: list[str]) -> dict:
             row["chg_pct"] = clean((price / row["prev_close"] - 1) * 100)
         out[t] = row
     return out
+
+
+def fetch_bulk(tickers: list[str], errors: list[str]) -> dict:
+    """Daily bars only (one batched download), for the automatic screen. No per-name quote calls."""
+    import yfinance as yf
+
+    now = datetime.now(timezone.utc)
+    out: dict[str, dict] = {}
+    if not tickers:
+        return out
+    hist = None
+    for attempt in range(2):
+        try:
+            hist = yf.download(tickers, period="3mo", interval="1d", group_by="ticker",
+                               auto_adjust=False, actions=True, progress=False, threads=True)
+            if hist is not None and len(hist):
+                break
+        except Exception as e:  # noqa: BLE001
+            if attempt:
+                errors.append(f"screen history download failed: {e}")
+            time.sleep(5)
+    for t in tickers:
+        try:
+            df = hist[t] if hist is not None and len(tickers) > 1 else hist
+            row = history_row(df, now) if df is not None else {}
+        except Exception:  # noqa: BLE001
+            row = {}
+        if row.get("close"):
+            row["price"] = row["close"]
+            if row.get("prev_close"):
+                row["chg_pct"] = clean((row["price"] / row["prev_close"] - 1) * 100)
+        out[t] = row
+    return out
+
+
+def fetch_info(t: str) -> dict:
+    """Float, short interest and earnings date for one name (Yahoo's slow endpoint)."""
+    import yfinance as yf
+
+    info = yf.Ticker(t).info or {}
+    row = {"float_shares": clean(info.get("floatShares")), "shares_short": clean(info.get("sharesShort"))}
+    si = clean(info.get("shortPercentOfFloat"))
+    row["short_pct"] = si * 100 if si is not None and si < 3 else si
+    sid = info.get("dateShortInterest")
+    row["short_as_of"] = datetime.fromtimestamp(sid, timezone.utc).strftime("%Y-%m-%d") if sid else None
+    ets = info.get("earningsTimestampStart") or info.get("earningsTimestamp")
+    if ets:
+        ed = datetime.fromtimestamp(ets, timezone.utc).date()
+        if ed >= date.today() - timedelta(days=1):
+            row["earnings_date"] = ed.isoformat()
+    return row
+
+
+def screen_universe(errors: list[str]) -> list[dict]:
+    """Every sub-$5 US-exchange stock with 10%+ of its float sold short and 300k+ shares a day, most-shorted first."""
+    import yfinance as yf
+    from yfinance import EquityQuery as Q
+
+    base = [Q("gt", ["intradayprice", 0.2]), Q("lt", ["intradayprice", 5]),
+            Q("gt", ["avgdailyvol3m", 300_000]), Q("eq", ["region", "us"]), Q("is-in", ["exchange", *US_EXCHANGES])]
+    tries = [(base + [Q("gt", ["short_percentage_of_float.value", 10])], "short_percentage_of_float.value"),
+             (base, "avgdailyvol3m")]  # if Yahoo rejects the short-interest field, fall back to the most traded
+    for i, (conds, sort) in enumerate(tries):
+        quotes: list = []
+        try:
+            for offset in range(0, UNIVERSE_MAX, 250):
+                got = yf.screen(Q("and", conds), offset=offset, size=min(250, UNIVERSE_MAX - offset),
+                                sortField=sort, sortAsc=False).get("quotes", [])
+                quotes += got
+                if len(got) < 250:
+                    break
+        except Exception as e:  # noqa: BLE001
+            errors.append(f"automatic screen ({'short interest' if i == 0 else 'volume'}) failed: {e}")
+            continue
+        out, seen = [], set()
+        for q in quotes:
+            sym = q.get("symbol")
+            if not sym or sym in seen or "." in sym or "^" in sym:
+                continue
+            if q.get("exchange") and q["exchange"] not in US_EXCHANGES:
+                continue
+            seen.add(sym)
+            out.append({"ticker": sym, "name": q.get("shortName") or q.get("longName") or sym,
+                        "market_cap": clean(q.get("marketCap")), "year_high": clean(q.get("fiftyTwoWeekHigh")),
+                        "year_low": clean(q.get("fiftyTwoWeekLow")), "shares": clean(q.get("sharesOutstanding")),
+                        "short_pct": None, "by": "short interest" if i == 0 else "volume"})
+        if out:
+            if i:
+                errors.append("automatic screen fell back to the most-traded names (short-interest filter unavailable)")
+            return out
+    return []
 
 
 # ---------------------------------------------------------------- SEC filings
@@ -404,6 +502,115 @@ def load_state() -> dict:
         return squeeze.new_state()
 
 
+def score_one(s: dict, q: dict, items: list, shortvol: list, state: dict, today: date, screened: bool = False):
+    """Data hygiene + both scores for one name, in place. Returns its price series (for the self-audit)."""
+    t = s["ticker"]
+    ser = q.pop("_series", [])
+    flags = []
+    note = squeeze.use_cache(q, state["fundamentals"].get(t), today)
+    if note and not screened:  # the screen always reads float/short from the rotating cache; no need to say so
+        flags.append(note)
+    elif not note and (q.get("float_shares") or q.get("short_pct") is not None):
+        state["fundamentals"][t] = {k: q.get(k) for k in ("float_shares", "shares_short", "short_pct", "short_as_of")}
+        state["fundamentals"][t]["saved"] = today.isoformat()
+    q.update(squeeze.short_volume_summary(shortvol, t))
+    flags += squeeze.normalise_short(q, today)
+    q["ret_since_si"] = clean(squeeze.return_since(ser, q.get("short_as_of"), q.get("price")))
+    if q.get("rel_vol_basis") == "previous session":
+        flags.append("Relative volume is from the previous session (too early in the day)")
+    q["flags"] = flags
+    q.update(squeeze.squeeze_score(s, q, items, today))
+    q.update(squeeze.pop_score(s, q, items, ser, today))
+    return ser
+
+
+def screened_note(q: dict) -> str:
+    bits = []
+    if q.get("short_pct") is not None:
+        bits.append(f"{q['short_pct']:.0f}% of its float is sold short")
+    if q.get("days_to_cover") is not None:
+        bits.append(f"{q['days_to_cover']:.1f} days to cover")
+    if q.get("float_shares"):
+        bits.append(f"{q['float_shares'] / 1e6:.1f}M shares float")
+    return ("Found by the automatic screen: " + ", ".join(bits) + ".") if bits else "Found by the automatic screen."
+
+
+def previous_live() -> dict:
+    """The last published live.json (the runner starts from a clean checkout, so it isn't on disk)."""
+    try:
+        return json.loads(OUT.read_text())
+    except (OSError, ValueError):
+        pass
+    import requests
+    cname = (ROOT / "CNAME").read_text().strip() if (ROOT / "CNAME").exists() else "squeeze.thisisfed.xyz"
+    r = requests.get(f"https://{cname}/data/live.json", params={"v": int(time.time())}, timeout=30)
+    r.raise_for_status()
+    return r.json()
+
+
+def scan_due(state: dict, now: datetime, force: bool) -> bool:
+    last = state.get("scan", {}).get("at")
+    if force or not last:
+        return True
+    last = datetime.fromisoformat(last)
+    if now - last >= timedelta(minutes=SCAN_EVERY_MIN):
+        return True
+    ny = now.astimezone(squeeze.NY)
+    close = ny.replace(hour=16, minute=20, second=0, microsecond=0)
+    return ny.weekday() < 5 and ny >= close and last < close  # always once after the close, so every name is logged
+
+
+def run_screen(state, curated, shortvol, today, errors):
+    """Price, check and score the automatic screen. Also prices names logged earlier that have since dropped out of
+    the screen, so the audit grades them too (otherwise the collapses would quietly vanish from the record)."""
+    universe = screen_universe(errors)
+    if universe:
+        state["scan"]["meta"] = {u["ticker"]: {k: u[k] for k in ("name", "market_cap", "year_high", "year_low", "shares")} for u in universe}
+    else:
+        errors.append("automatic screen returned nothing: re-using the last list")
+    meta = state["scan"].get("meta", {})
+    names = [t for t in meta if t not in curated][:UNIVERSE_MAX]
+    pending = sorted({t for d in state["days"][-12:] for t in d["s"] if t not in d["o"] and t not in curated and t not in names})
+    prices = fetch_bulk(names + pending, errors)
+
+    # rotate the slow float/short lookups: never-fetched first, then the oldest
+    fund = state["fundamentals"]
+    def age(t):
+        d = squeeze._iso((fund.get(t) or {}).get("saved"))
+        return (today - d).days if d else 10_000
+    todo = sorted((t for t in names if age(t) >= INFO_REFRESH_DAYS), key=age, reverse=True)[:INFO_BUDGET]
+    for t in todo:
+        try:
+            got = fetch_info(t)
+            if got.get("float_shares") or got.get("short_pct") is not None:
+                fund[t] = {k: got.get(k) for k in ("float_shares", "shares_short", "short_pct", "short_as_of")}
+                fund[t]["saved"] = today.isoformat()
+                if got.get("earnings_date"):
+                    fund[t]["earnings_date"] = got["earnings_date"]
+        except Exception as e:  # noqa: BLE001
+            errors.append(f"{t}: info failed: {str(e)[:60]}")
+        time.sleep(0.3)
+
+    filings = fetch_filings(names, errors)
+    rows, series = [], {}
+    for t in names + pending:
+        q = prices.get(t) or {}
+        m = meta.get(t, {})
+        for k in ("market_cap", "year_high", "year_low", "shares"):
+            q[k] = q.get(k) or m.get(k)
+        if (fund.get(t) or {}).get("earnings_date"):
+            q["earnings_date"] = fund[t]["earnings_date"]
+        s = {"ticker": t, "name": m.get("name") or t, "tier": "S", "rh": "check",
+             "risk": "Picked by an automatic screen, not checked by hand. Read the filings and the news before trusting the score."}
+        series[t] = score_one(s, q, (filings.get(t) or {}).get("items", []), shortvol, state, today, screened=True)
+        prices[t] = q
+        if t in names:
+            s["why"] = screened_note(q)
+            rows.append(s)
+    state["scan"]["at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    return rows, {t: prices[t] for t in names}, {t: prices[t] for t in pending}, filings, series
+
+
 def main():
     wl = json.loads(WATCHLIST.read_text())
     tickers = [s["ticker"] for s in wl["stocks"]]
@@ -424,36 +631,58 @@ def main():
     for s in wl["stocks"]:
         t = s["ticker"]
         q = prices.setdefault(t, {})
-        series[t] = q.pop("_series", [])
         splits[t] = q.get("split")
-        flags = []
-        note = squeeze.use_cache(q, state["fundamentals"].get(t), today)
-        if note:
-            flags.append(note)
-        elif q.get("float_shares") or q.get("short_pct") is not None:
-            state["fundamentals"][t] = {k: q.get(k) for k in ("float_shares", "shares_short", "short_pct", "short_as_of")}
-            state["fundamentals"][t]["saved"] = today.isoformat()
-        q.update(squeeze.short_volume_summary(shortvol, t))
-        flags += squeeze.normalise_short(q, today)
-        q["ret_since_si"] = clean(squeeze.return_since(series[t], q.get("short_as_of"), q.get("price")))
-        if q.get("rel_vol_basis") == "previous session":
-            flags.append("Relative volume is from the previous session (too early in the day)")
-        q["flags"] = flags
-        items = (filings.get(t) or {}).get("items", [])
-        q.update(squeeze.squeeze_score(s, q, items, today))
-        q.update(squeeze.pop_score(s, q, items, series[t], today))
+        series[t] = score_one(s, q, (filings.get(t) or {}).get("items", []), shortvol, state, today)
 
     ok = sum(1 for v in prices.values() if v.get("price"))
     if ok == 0 and not is_mock:
         sys.exit("no prices fetched — keeping previous deploy")
+
+    # The automatic screen: re-priced every ~2 hours; in between, the last results are carried over as they were.
+    state.setdefault("scan", {})
+    curated = set(tickers)
+    screened, scan_prices, pend_prices, scan_at = [], {}, {}, state["scan"].get("at")
+    fresh_scan = False
+    if is_mock:
+        fake = ["MOCKA", "MOCKB", "MOCKC"]
+        mp = mock(fake)[0]
+        for t in fake:
+            s = {"ticker": t, "name": f"{t} Screened Inc", "tier": "S", "rh": "check", "risk": "Mock."}
+            score_one(s, mp[t], [], shortvol, state, today, screened=True)
+            s["why"] = screened_note(mp[t])
+            screened.append(s)
+            scan_prices[t] = mp[t]
+        scan_at = now.isoformat(timespec="seconds")
+    elif scan_due(state, now, "--scan" in sys.argv):
+        try:
+            screened, scan_prices, pend_prices, sfil, sser = run_screen(state, curated, shortvol, today, errors)
+            filings.update(sfil)
+            series.update(sser)
+            for t, q in {**scan_prices, **pend_prices}.items():
+                splits[t] = q.get("split")
+            scan_at, fresh_scan = state["scan"]["at"], True
+        except Exception as e:  # noqa: BLE001
+            errors.append(f"automatic screen failed: {e}")
+    if not screened and not is_mock:
+        try:
+            prev = previous_live()
+            screened = [r for r in prev.get("screened", []) if r["ticker"] not in curated]
+            scan_prices = {r["ticker"]: prev["stocks"][r["ticker"]] for r in screened if r["ticker"] in prev.get("stocks", {})}
+            filings.update({t: prev["filings"][t] for t in scan_prices if t in prev.get("filings", {})})
+            scan_at = prev.get("scan_at") or scan_at
+        except Exception as e:  # noqa: BLE001
+            errors.append(f"could not carry over the last screen: {e}")
 
     # Self-audit: log each finished session once, then grade older logs against what happened next.
     dates = [v["as_of"] for v in prices.values() if v.get("as_of")]
     bar = max(set(dates), key=dates.count) if dates else None
     finished = bar and (bar < today.isoformat() or frac >= 1 and now.astimezone(squeeze.NY).hour * 60 + now.astimezone(squeeze.NY).minute >= 980)
     logged = False
+    to_log = dict(prices)
+    if fresh_scan:
+        to_log.update(scan_prices)
     if finished and not is_mock:
-        logged = squeeze.record_day(state, bar, {t: [v["score"], v["conf"], v.get("pop") if v.get("pop_known") else None] for t, v in prices.items()
+        logged = squeeze.record_day(state, bar, {t: [v["score"], v["conf"], v.get("pop") if v.get("pop_known") else None] for t, v in to_log.items()
                                         if v.get("as_of") == bar and v.get("score") is not None})
     graded = squeeze.settle(state, series, splits)
     unpriced = [t for t in tickers if not prices[t].get("as_of")]
@@ -464,11 +693,18 @@ def main():
     if not is_mock:
         STATE.write_text(json.dumps(state, separators=(",", ":"), allow_nan=False) + "\n")
 
+    avoid = {x["ticker"] for x in wl["stocks"] if x.get("tier") == "X"}
     live = {
         "updated_at": now.isoformat(timespec="seconds"),
         "source": "Yahoo Finance (delayed) · FINRA · SEC EDGAR",
-        "stocks": prices, "filings": filings, "movers": movers, "calibration": squeeze.calibration(state),
+        "stocks": {**prices, **scan_prices}, "filings": filings, "movers": movers,
+        "screened": screened, "scan_at": scan_at,
+        "calibration": squeeze.calibration(state),
         "pop_calibration": squeeze.calibration(state, col=2, hit=squeeze.POP_HIT),
+        "paper": {**PAPER, "squeeze": squeeze.paper(state, 0, PAPER["k"], PAPER["stake"], PAPER["cost_pct"], avoid),
+                  "pop": squeeze.paper(state, 2, PAPER["k"], PAPER["stake"], PAPER["cost_pct"], avoid),
+                  "pop_v2": squeeze.paper(state, 2, PAPER["k"], PAPER["stake"], PAPER["cost_pct"], avoid, pop_model=2),
+                  "all": squeeze.paper(state, None, PAPER["k"], PAPER["stake"], PAPER["cost_pct"], avoid)},
         "errors": errors[:50],
     }
     OUT.write_text(json.dumps(live, indent=1, allow_nan=False))
@@ -477,7 +713,9 @@ def main():
     except Exception as e:  # noqa: BLE001
         print("  ! og image failed:", e)
 
-    print(f"wrote {OUT.name}: {ok}/{len(tickers)} priced, {len(movers)} movers, {len(errors)} errors")
+    print(f"wrote {OUT.name}: {ok}/{len(tickers)} priced, {len(screened)} screened (scan {scan_at}), "
+          f"{len(movers)} movers, {len(errors)} errors")
+    print("  paper:", {k: (v.get("trades"), v.get("pnl")) for k, v in live["paper"].items() if isinstance(v, dict)})
     for e in errors[:10]:
         print("  !", e)
     top = sorted(prices.items(), key=lambda kv: kv[1].get("score") or 0, reverse=True)[:8]
