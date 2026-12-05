@@ -33,12 +33,15 @@ SPLIT = "2020-01-01"
 STOCK_COST = 0.0010   # 0.10% per side
 ETF_COST = 0.0003     # 0.03% per side
 TOP_N = 20
-N_TESTS = 8
+N_TESTS = 10   # 8 from 05 12 2026 10:20, plus PEG and HMA added 05 12 2026 11:00: the bar covers all ten
 ALPHA = 0.05
 BOOT = 2000
 SEED = 11
-VERSION = 2          # bump when the code changes so the next run recomputes even within a session
-NOTE = "Candidates and parameters fixed 05 12 2026, before the first run. Not to be tuned on these results."
+VERSION = 3          # bump when the code changes so the next run recomputes even within a session
+NOTE = ("The first eight candidates and their settings were fixed on 05 12 2026, before the first run. Stewie's PEG and the HMA setup "
+        "were added later the same day, with settings fixed before they were run. None is to be tuned on these results.")
+EARNINGS = ROOT / "data" / "earnings.json"
+EARN_BUDGET_S = 480   # seconds per run spent fetching earnings dates (cached; refreshed monthly)
 
 CANDIDATES = [
     {"id": "mom", "name": "Momentum", "kind": "stocks", "freq": "monthly",
@@ -62,9 +65,24 @@ CANDIDATES = [
     {"id": "rsi2", "name": "SPY short-term dip (RSI 2)", "kind": "index", "freq": "daily",
      "idea": "Buy SPY after a close with 2-day RSI under 10 while above its 200-day average; sell after the first close above its 5-day average.",
      "source": "Connors & Alvarez (2008)"},
+    {"id": "peg", "name": "Power earnings gap (Stewie's PEG)", "kind": "stocks", "freq": "daily",
+     "idea": "Buy at the next open after an S&P 500 stock gaps up 5%+ on its earnings report, on 2x+ its 50-day volume, closing in the "
+             "top half of the day's range and above its 200-day average. Sell after any close below the gap day's low, or after 40 sessions.",
+     "source": "@traderstewie's power earnings gap; earnings drift (Bernard & Thomas 1989)"},
+    {"id": "hma", "name": "SPY Hull moving average (HMA 16)", "kind": "index", "freq": "daily",
+     "idea": "Hold SPY while its 16-day Hull moving average is rising (decided at each close, traded at the next open); T-bills otherwise.",
+     "source": "Alan Hull (2005), his default 16-period setting. Han Akamatsu's own settings are not public."},
     {"id": "ibs", "name": "SPY weak close (IBS)", "kind": "index", "freq": "daily",
      "idea": "Buy SPY after a close in the bottom 20% of the day's range; sell at the next open.",
      "source": "Internal bar strength studies, e.g. Pagonidis (2014)"},
+]
+UNTESTABLE = [
+    {"name": "@bankrollstockz", "why": "The account is private, so its posts can't be read, and it publishes no written rules. Reports from paying "
+     "members say winning trades get announced and losing ones go quiet, so even a full feed would be a selected record. "
+     "There is nothing fixed to test.", "checked": "2026-12-05"},
+    {"name": "Han Akamatsu's Heatseeker", "why": "Locked for paying subscribers, and his current method reads options-dealer positioning "
+     "(gamma exposure), which needs options data this site doesn't have. The HMA test above uses Alan Hull's published default instead.",
+     "checked": "2026-12-05"},
 ]
 PPY = {"monthly": 12, "weekly": 52, "daily": 252}
 BLOCK = {"monthly": 6, "weekly": 13, "daily": 63}
@@ -195,6 +213,24 @@ def rsi(c: pd.Series, n=2):
     return 100 - 100 / (1 + up / dn.replace(0, np.nan))
 
 
+def wma(a: np.ndarray, n: int) -> np.ndarray:
+    w = np.arange(1, n + 1, dtype=float)
+    out = np.full(len(a), np.nan)
+    if len(a) >= n:
+        out[n - 1:] = np.convolve(a, w[::-1], "valid") / w.sum()
+    return out
+
+
+def hma(a, n=16):
+    a = np.asarray(a, float)
+    raw = 2 * wma(a, n // 2) - wma(a, n)
+    ok = np.isfinite(raw)
+    out = np.full(len(a), np.nan)
+    first = int(np.argmax(ok))
+    out[first:] = wma(raw[first:], int(round(math.sqrt(n))))
+    return out
+
+
 def period_ends(idx: pd.DatetimeIndex, freq: str) -> list[int]:
     key = idx.to_period("M") if freq == "monthly" else idx.to_period("W-FRI")
     s = pd.Series(np.arange(len(idx)), index=idx)
@@ -315,9 +351,9 @@ def run(D: dict, irx: pd.Series | None, errors) -> dict:
                 live = live_periodic(cid, dec, f, idx, C, spy, spy_up)
             else:
                 positions, bname, live = events(cid, D, elig, spy, idx)
-                OO, CC, cost = (Os, Cs, STOCK_COST) if cid == "gap" else (O[["SPY"]], C[["SPY"]], ETF_COST)
+                OO, CC, cost = (Os, Cs, STOCK_COST) if cid in ("gap", "peg") else (O[["SPY"]], C[["SPY"]], ETF_COST)
                 r, expo = calendar(positions, OO, CC, cash_d, cost)
-                if cid == "gap":
+                if cid in ("gap", "peg"):
                     bench = np.nanmean(np.where(E, Cs.pct_change().to_numpy(), np.nan), axis=1)
                 else:
                     bench = spy.pct_change().to_numpy()
@@ -388,7 +424,28 @@ def events(cid, D, elig, spy, idx):
         live = {"kind": "positions", "rows": opened[:40],
                 "text": f"{sum(r['action'] == 'buy' for r in opened)} new signal(s) to buy at the next open; {sum(r['action'] == 'hold' for r in opened)} open."}
         return pos, "Equal-weight S&P 500, always held", live
+    if cid == "peg":
+        return peg_events(D, elig, idx)
     o, c, h, l = (x["SPY"].to_numpy() for x in (O, C, H, L))
+    if cid == "hma":
+        hm = hma(c, 16)
+        up = np.r_[False, hm[1:] > hm[:-1]]
+        d = 200
+        cur = None
+        while d < n:
+            if up[d] and cur is None:
+                cur = d + 1
+            elif not up[d] and cur is not None:
+                pos.append(("SPY", cur, d + 1))
+                cur = None
+            d += 1
+        if cur is not None:
+            pos.append(("SPY", cur, n))
+        state = ("buy" if not up[-2] else "hold") if up[-1] else ("sell" if up[-2] else "flat")
+        txt = {"buy": "HMA turned up at the last close: buy SPY at the next open.", "hold": "HMA rising: hold SPY.",
+               "sell": "HMA turned down at the last close: sell SPY at the next open.", "flat": "HMA falling: in T-bills / cash."}[state]
+        return pos, "SPY, always held", {"kind": "single", "state": state, "text": txt,
+                                         "values": {"SPY": round(float(c[-1]), 2), "HMA 16": round(float(hm[-1]), 2), "HMA 16 yesterday": round(float(hm[-2]), 2)}}
     s200, s5 = sma(C["SPY"], 200).to_numpy(), sma(C["SPY"], 5).to_numpy()
     state = "flat"
     if cid == "rsi2":
@@ -432,6 +489,97 @@ def events(cid, D, elig, spy, idx):
             "text": "Signal: buy SPY at the next open, sell at the open after." if state == "buy" else f"No signal. Last close was {ibs[-1] * 100:.0f}% of the way up the day's range (buys under 20%).",
             "values": {"IBS": round(float(ibs[-1]), 2), "SPY": round(float(c[-1]), 2)}}
     return pos, "SPY, always held", live
+
+
+def load_earnings() -> dict:
+    try:
+        return json.loads(EARNINGS.read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def fetch_earnings(tickers, errors) -> dict:
+    """Past and upcoming earnings dates per ticker from Yahoo, cached in data/earnings.json and refreshed monthly."""
+    import yfinance as yf
+    cache = load_earnings()
+    today = datetime.now(timezone.utc).date()
+    todo = sorted(tickers, key=lambda t: (cache.get(t) or {}).get("fetched", ""))
+    todo = [t for t in todo if (today - datetime.fromisoformat((cache.get(t) or {}).get("fetched", "2000-01-01")).date()).days >= 30]
+    t0, done, fails = time.time(), 0, 0
+    for t in todo:
+        if time.time() - t0 > EARN_BUDGET_S:
+            break
+        try:
+            df = yf.Ticker(t).get_earnings_dates(limit=64)
+            ds = sorted({x.strftime("%Y-%m-%d") for x in (df.index if df is not None else [])})
+            if ds:
+                cache[t] = {"dates": ds, "fetched": today.isoformat()}
+                done += 1
+            else:
+                fails += 1
+        except Exception:  # noqa: BLE001
+            fails += 1
+        time.sleep(0.25)
+    if done or fails:
+        print(f"  earnings dates: fetched {done}, failed {fails}, {len(todo) - done - fails} left for later runs")
+        EARNINGS.write_text(json.dumps(cache, separators=(",", ":")) + "\n")
+    return cache
+
+
+EARN = {}
+
+
+def peg_events(D, elig, idx):
+    O, H, L, C, V = (D[k] for k in ("Open", "High", "Low", "Close", "Volume"))
+    st = [t for t in C.columns if t != "SPY" and t in EARN]
+    n = len(idx)
+    pos, opened = [], []
+    if not st:
+        return pos, "Equal-weight S&P 500, always held", {"kind": "positions", "rows": [], "text": "No earnings dates loaded yet."}
+    o, h, l, c, v = (x[st].to_numpy() for x in (O, H, L, C, V))
+    av = V[st].shift(1).rolling(50, min_periods=30).mean().to_numpy()
+    s200 = sma(C[st], 200).to_numpy()
+    pc = C[st].shift(1).to_numpy()
+    E = elig[st].to_numpy()
+    days = idx.strftime("%Y-%m-%d").to_numpy()
+    prevday = np.concatenate([days[:1], days[:-1]])
+    with np.errstate(invalid="ignore", divide="ignore"):
+        rng = h - l
+        posn = np.where(rng > 0, (c - l) / np.where(rng > 0, rng, 1), 1.0)
+        tech = E & (o / pc - 1 >= 0.05) & (o / pc - 1 < 1) & (v >= 2 * av) & (posn >= 0.5) & (c > s200)
+    tech = np.nan_to_num(tech, nan=0).astype(bool)
+    for j, t in enumerate(st):
+        ed = np.array(EARN[t]["dates"])
+        busy = -1
+        for d in np.flatnonzero(tech[:, j]):
+            if d <= busy:
+                continue
+            # an earnings date on the gap day (before the open) or since the previous session (after its close)
+            k = np.searchsorted(ed, prevday[d], side="left")
+            if not (k < len(ed) and ed[k] <= days[d]):
+                continue
+            e = d + 1
+            stop = l[d, j]
+            x = None
+            for i in range(e, min(n, e + 40)):
+                if c[i, j] < stop:
+                    x = i + 1
+                    break
+            if x is None:
+                x = e + 40
+            busy = x - 1
+            if e < n:
+                pos.append((t, e, x))
+            if x >= n:
+                entry = float(o[e, j]) if e < n else None
+                opened.append({"t": t, "sig": days[d], "entry": entry, "price": round(float(c[-1, j]), 2),
+                               "stop": round(float(stop), 2), "gain": round((c[-1, j] / entry - 1) * 100, 1) if entry else None,
+                               "action": "buy" if e >= n else ("sell" if c[-1, j] < stop else "hold")})
+    opened.sort(key=lambda r: r["sig"], reverse=True)
+    live = {"kind": "positions", "rows": opened[:40], "coverage": len(st),
+            "text": f"{sum(r['action'] == 'buy' for r in opened)} to buy at the next open, {sum(r['action'] == 'sell' for r in opened)} to sell, "
+                    f"{sum(r['action'] == 'hold' for r in opened)} open. Earnings dates found for {len(st)} stocks."}
+    return pos, "Equal-weight S&P 500, always held", live
 
 
 def live_periodic(cid, dec, f, idx, C, spy, spy_up):
@@ -528,12 +676,20 @@ def main():
         if "SPY" not in good or universe < 300:
             print(f"strategies: only {universe} stocks downloaded, keeping previous results", errors[:5])
             return
+    global EARN
+    if is_mock:
+        rng = np.random.default_rng(2)
+        ix = D["Close"].index
+        EARN = {t: {"dates": sorted({ix[i].strftime("%Y-%m-%d") for i in range(5, len(ix), 63)})} for t in D["Close"].columns if t != "SPY"}
+    else:
+        EARN = fetch_earnings([t for t in D["Close"].columns if t != "SPY"], errors)
     res = run(D, irx, errors)
     tiers = {k: v["tier"] for k, v in res.items()}
     out = {"version": VERSION, "session": session, "updated_at": now.isoformat(timespec="seconds"), "note": NOTE, "split": SPLIT,
            "universe": universe, "costs": {"stock": STOCK_COST * 100, "etf": ETF_COST * 100},
            "need": round((1 - ALPHA / N_TESTS) * 100, 3), "start": str(D["Close"].index[260].date()),
-           "end": str(D["Close"].index[-1].date()), "strategies": [res[c["id"]] for c in CANDIDATES if c["id"] in res],
+           "end": str(D["Close"].index[-1].date()), "strategies": [res[c["id"]] for c in CANDIDATES if c["id"] in res], "untestable": UNTESTABLE,
+           "n_tests": N_TESTS,
            "errors": errors[:20], "seconds": round(time.time() - t0)}
     if not is_mock:
         OUT.write_text(json.dumps(clean(out), separators=(",", ":"), allow_nan=False) + "\n")

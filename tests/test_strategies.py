@@ -55,3 +55,29 @@ class Harness(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NewCandidates(unittest.TestCase):
+    def test_hma_tracks_a_straight_line(self):
+        a = np.arange(100, dtype=float)
+        self.assertAlmostEqual(S.hma(a, 16)[-1], 99 - 2 / 3, places=6)   # lag on a line: 1/3 - 1 = -2/3
+
+    def _one_stock(self, earn_on_gap: bool):
+        idx = pd.bdate_range("2020-01-01", periods=400)
+        c = np.linspace(50, 80, 400)
+        o, h, l, v = c.copy(), c * 1.01, c * 0.99, np.full(400, 1e6)
+        g = 300
+        o[g], c[g], h[g], l[g], v[g] = c[g - 1] * 1.08, c[g - 1] * 1.12, c[g - 1] * 1.13, c[g - 1] * 1.07, 5e6
+        c[g + 1:] = c[g + 1:] + (c[g] - c[g + 1]) + 2
+        o[g + 1:], h[g + 1:], l[g + 1:] = c[g + 1:], c[g + 1:] * 1.01, c[g + 1:] * 0.99
+        mk = lambda a: pd.DataFrame({"AAA": a, "SPY": np.linspace(300, 400, 400)}, idx)
+        D = {"Open": mk(o), "High": mk(h), "Low": mk(l), "Close": mk(c), "Volume": mk(v)}
+        elig = pd.DataFrame({"AAA": True}, idx)
+        S.EARN = {"AAA": {"dates": [idx[g - 1].strftime("%Y-%m-%d") if earn_on_gap else idx[100].strftime("%Y-%m-%d")]}}
+        return S.peg_events(D, elig, idx)[0], g
+
+    def test_peg_needs_an_earnings_date(self):
+        pos, g = self._one_stock(True)
+        self.assertEqual(pos, [("AAA", g + 1, g + 41)])
+        pos, _ = self._one_stock(False)
+        self.assertEqual(pos, [])

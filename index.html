@@ -291,12 +291,14 @@ footer{margin-top:28px;color:var(--mute);font-size:12px}
 </div>
 
 <div id="tab-strat" hidden>
-<p class="lede" style="margin-top:14px">Eight well-known trading patterns from published research, written down with fixed settings before any of them was run, then tested on 2012–2019 and again on 2020–today. Any stock, any price: the S&amp;P 500 and SPY. A pattern only counts as working if it beats a simple benchmark on risk-adjusted return in both periods, beats cash recently, and the edge is too consistent to be luck, with the bar raised because eight were tried at once.</p>
+<p class="lede" style="margin-top:14px">Well-known trading patterns from published research and from traders on X, each written down with fixed settings before it was run, then tested on 2012–2019 and again on 2020–today. Any stock, any price: the S&amp;P 500 and SPY. A pattern only counts as working if it beats a simple benchmark on risk-adjusted return in both periods, beats cash recently, and the edge is too consistent to be luck, with the bar raised for every pattern tried.</p>
 <h2 style="margin-top:18px">Scorecard</h2>
 <div class="box" id="st-verdict"><span class="mute">Loading…</span></div>
 <div class="tw" style="max-height:none;margin-top:10px"><table id="st-sum"><thead><tr><th>Pattern</th><th>Result</th><th class="r" title="Sharpe ratio: return above cash per unit of risk. Strategy vs benchmark.">Sharpe 2012–19</th><th class="r">Sharpe 2020–now</th><th class="r">Yearly return 2020–now</th><th class="r">Worst fall</th><th class="r" title="Share of block-bootstrap resamples in which the strategy beat its benchmark">Not luck?</th><th class="r">Time invested</th></tr></thead><tbody></tbody></table></div>
 <h2>Each pattern, and what it says today</h2>
 <div id="st-cards"></div>
+<h2>Asked for, but can't be tested</h2>
+<div class="tr" id="st-untest"></div>
 <h2>How to read this</h2>
 <div class="box"><ul style="margin:0">
 <li><b>Benchmarks:</b> stock patterns are compared with holding every S&amp;P 500 stock equally; SPY patterns with simply holding SPY.</li>
@@ -672,7 +674,7 @@ function stLive(L){if(!L)return '';
   if(L.kind==='single')return `<div class="livebox"><b>Today:</b> ${esc(L.text)}${L.values?`<div class="small mute" style="margin-top:4px">${Object.entries(L.values).map(([k,v])=>`${esc(k)} ${v}`).join(' · ')}</div>`:''}</div>`;
   if(L.kind==='list')return `<div class="livebox"><b>Today:</b> ${esc(L.text)}${L.held?.length?`<div class="small" style="margin-top:6px">Held now:</div><div class="tks">${L.held.map(r=>`<span>${esc(r.t)} ${fP(r.price)}</span>`).join('')}</div>`:''}
     ${L.now?.length?`<div class="small mute" style="margin-top:6px">If decided today:</div><div class="tks">${L.now.map(r=>`<span>${esc(r.t)}</span>`).join('')}</div>`:''}</div>`;
-  if(L.kind==='positions')return `<div class="livebox"><b>Today:</b> ${esc(L.text)}${L.rows?.length?`<div class="tks">${L.rows.slice(0,24).map(r=>`<span title="Signal ${dmy(r.sig)}${r.entry?', bought '+fP(r.entry):''}">${r.action==='buy'?'BUY ':''}${esc(r.t)}${r.gain!=null?' '+fpc(r.gain):''}</span>`).join('')}</div>`:''}</div>`;
+  if(L.kind==='positions')return `<div class="livebox"><b>Today:</b> ${esc(L.text)}${L.rows?.length?`<div class="tks">${L.rows.slice(0,24).map(r=>`<span title="Signal ${dmy(r.sig)}${r.entry?', bought '+fP(r.entry):''}">${r.action==='buy'?'BUY ':r.action==='sell'?'SELL ':''}${esc(r.t)}${r.gain!=null?' '+fpc(r.gain):''}</span>`).join('')}</div>`:''}</div>`;
   return ''}
 function stRender(){
   if(!ST){$('#st-verdict').innerHTML='<span class="mute">The first test run hasn\'t finished yet.</span>';return}
@@ -691,6 +693,7 @@ function stRender(){
      <tr><td>Sharpe</td><td class="num">${vs(x.dev.s.sharpe,x.dev.b.sharpe,f2)}</td><td class="num">${vs(x.hold.s.sharpe,x.hold.b.sharpe,f2)}</td><td class="num">${vs(x.full.s.sharpe,x.full.b.sharpe,f2)}</td></tr>
      <tr><td>Worst fall</td><td class="num">${vs(x.dev.s.maxdd,x.dev.b.maxdd,v=>v==null?'—':v.toFixed(0)+'%')}</td><td class="num">${vs(x.hold.s.maxdd,x.hold.b.maxdd,v=>v==null?'—':v.toFixed(0)+'%')}</td><td class="num">${vs(x.full.s.maxdd,x.full.b.maxdd,v=>v==null?'—':v.toFixed(0)+'%')}</td></tr></tbody></table>
     ${stLive(x.live)}</div><div>${curveSVG(x.curve,ST.split)}</div></section>`).join('');
+  $('#st-untest').innerHTML=(ST.untestable||[]).map(u=>`<div><div class="h"><b>${esc(u.name)}</b><span class="tier fails">Not testable</span></div><div class="small">${esc(u.why)}</div><div class="mute small" style="margin-top:4px">Checked ${dmy(u.checked)}</div></div>`).join('');
   $('#st-costs').textContent=`${ST.costs.stock}% (stocks) or ${ST.costs.etf}% (SPY)`;$('#st-note').textContent=ST.note;
   $('#st-foot').textContent=`${ST.universe} S&P 500 stocks plus SPY, ${dmy(ST.start)} to ${dmy(ST.end)}. Rerun after every US close (last ${dmy(ST.session)}, ${ST.seconds}s). Yahoo daily bars, adjusted for splits and dividends. Hypothetical results. Not investment advice.`;
 }
