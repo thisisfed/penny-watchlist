@@ -21,6 +21,7 @@ An auto-updating watchlist of sub-$5 US exchange-listed stocks (the kind tradabl
   - a self-audit (both scores): each session's scores are logged once to `data/state.json` (committed by the workflow) and graded against the next 5 sessions; the page shows the result, good or bad
   - a scan of the day's sub-$5 movers on US exchanges with red flags
   - a social preview image of the top setups
+- **Reversals tab** (`scripts/reversals.py` → `data/reversals.json`, tested in `tests/test_reversals.py`): once per finished US session, ~1,000 liquid US small caps (3 years of daily bars) are checked for sudden reversals — a crushed stock (65%+ off its 1-year high, at fresh 60-day lows) that closes up 10%+ on 3× volume near the top of its range, then closes higher again. Trades are managed with fixed rules (buy at the next open, trailing stop at highest close − 3× ATR(14), sell a third at +30%, 30-session limit, 1% costs) and the backtest is compared against random crushed stocks managed the same way, with a bootstrap interval and a verdict. The page shows the verdict above today's signals and open positions (buy / hold / trim / sell at the next open). Rules were fixed on 05 12 2026 before any results; survivors only (no delisted names).
 - **Personal layer:** stars, notes and filing alerts live in the visitor's browser (localStorage). No accounts.
 - **Schedule:** GitHub Actions, every 30 minutes 09:00–23:30 UTC on weekdays plus a daily weekend pass, deployed to GitHub Pages.
 

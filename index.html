@@ -161,6 +161,16 @@ body.compact .vbar{display:none}
 .tr .h{display:flex;justify-content:space-between;gap:8px;margin-bottom:4px}
 ul{margin:6px 0 0;padding-left:18px}li{margin:3px 0}
 .box{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 14px}
+.tabs{display:flex;gap:4px;margin:18px 0 4px;border-bottom:1px solid var(--line)}
+.tabs a{padding:8px 14px;text-decoration:none;font-weight:600;color:var(--mute);border-bottom:2px solid transparent;margin-bottom:-1px}
+.tabs a[aria-current=page]{color:var(--ink);border-color:var(--ink)}
+.tabs a .new{font-size:10px;font-weight:800;background:var(--hot);color:#fff;border-radius:4px;padding:1px 5px;margin-left:6px;vertical-align:1px}
+.verdict{border-left:4px solid var(--mute)}.verdict.up{border-color:var(--up)}.verdict.down{border-color:var(--down)}.verdict.c{border-color:var(--c)}
+.verdict .lab{font-size:20px;font-weight:800;margin:0 0 4px}.verdict.up .lab{color:var(--up)}.verdict.down .lab{color:var(--down)}.verdict.c .lab{color:var(--c)}
+.st{display:inline-block;font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;white-space:nowrap;border:1px solid var(--line)}
+.st.buy{background:var(--up);border-color:var(--up);color:#fff}.st.sell{background:var(--down);border-color:var(--down);color:#fff}
+.st.trim{background:var(--c);border-color:var(--c);color:#fff}.st.watch{border-color:var(--hot);color:var(--hot)}.st.hold{color:var(--ink)}
+#rv-live td,#rv-live th,#rv-trades td,#rv-trades th{position:static}
 footer{margin-top:28px;color:var(--mute);font-size:12px}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 </style>
@@ -179,9 +189,12 @@ footer{margin-top:28px;color:var(--mute);font-size:12px}
   </div>
 </header>
 
+<nav class="tabs" aria-label="Sections"><a href="#" data-tab="watch">Watchlist</a><a href="#reversals" data-tab="rev">Reversals<span class="new">NEW</span></a></nav>
+
 <div class="note"><b>Risk first.</b> Robinhood UK sells US exchange-listed shares only (no OTC), and availability doesn't follow a published rule: check each ticker in the app. Most moves at this price round-trip within days, and many of these companies fund themselves by selling stock into exactly those spikes. Prices are delayed. The squeeze meter measures how trapped short sellers could get, not whether a company is worth owning, and its inputs lag: check the confidence dot. Not investment advice.</div>
 
 <div class="alertbar" id="alertbar" role="status"></div>
+<div id="tab-watch">
 
 <details class="explain" id="explain" open>
   <summary>What drives moves here — and the traps</summary>
@@ -265,6 +278,24 @@ footer{margin-top:28px;color:var(--mute);font-size:12px}
 </ul></div>
 
 <p class="mute small" id="errs"></p>
+</div>
+
+<div id="tab-rev" hidden>
+<p class="lede" style="margin-top:14px">Finds crushed stocks that suddenly turn on heavy volume — the BYND kind of move — and tells you whether to hold, trim or get out, using fixed rules. Above the live list: how those same rules did over the past two years, compared with buying similar crushed stocks at random. If the rules don't beat random, the signals below are noise.</p>
+<h2 style="margin-top:18px">Does it work? <span class="mute small" style="font-weight:400">backtest · rerun after every US close</span></h2>
+<div class="box verdict" id="rv-verdict"><span class="mute">Loading…</span></div>
+<div class="box" id="rv-stats" style="margin-top:10px"></div>
+<h2>Signals and open positions <span class="mute small" style="font-weight:400">if you followed the rules · act at the next US open</span></h2>
+<div class="tw" style="max-height:none"><table id="rv-live"><thead><tr><th>Action</th><th>Ticker</th><th>Signal</th><th class="r">Entry</th><th class="r">Last</th><th class="r">Since entry</th><th class="r">Stop (close below)</th><th class="r">Days</th><th>Since signal</th></tr></thead><tbody></tbody></table></div>
+<h2>BYND, through these rules <span class="mute small" style="font-weight:400">the case that started this</span></h2>
+<div class="box" id="rv-case"></div>
+<h2>The rules <span class="mute small" style="font-weight:400">fixed before any results were seen</span></h2>
+<div class="box" id="rv-rules"></div>
+<h2>Past trades <span class="mute small" style="font-weight:400">most recent first · winners and losers</span></h2>
+<div class="toolbar"><div class="chips" id="rv-pick" role="group" aria-label="Which trades"><button class="chip" data-rvpick="recent" aria-pressed="true">Recent</button><button class="chip" data-rvpick="best" aria-pressed="false">Best</button><button class="chip" data-rvpick="worst" aria-pressed="false">Worst</button></div></div>
+<div class="tw" style="max-height:none"><table id="rv-trades"><thead><tr><th>Ticker</th><th>Signal</th><th>Bought</th><th class="r">At</th><th>Sold</th><th class="r">At</th><th>Why</th><th class="r">Result</th></tr></thead><tbody></tbody></table></div>
+<p class="mute small" id="rv-foot"></p>
+</div>
 <footer>Data: Yahoo Finance (delayed; float and short interest where available, short interest reported twice monthly), FINRA daily short-sale volume (off-exchange trades only) and SEC EDGAR. Borrow fees and share availability are not included: there is no dependable free source. Scheduled twice an hour, 09:00–23:45 UK time on weekdays, plus a weekend pass; GitHub sometimes skips runs, so trust the timestamp at the top. Stars, notes and alerts stay in this browser only. Notes are hand-written and can go stale. Not financial advice. <a href="https://github.com/thisisfed/penny-watchlist">Source on GitHub</a>.</footer>
 </div>
 
@@ -544,6 +575,65 @@ function freshness(){
   const errs=LIVE.errors||[];$('#errs').textContent=errs.length?`${errs.length} data warning${errs.length>1?'s':''} in the last run — some fields may be blank.`:'';
 }
 
+// ---------- reversals tab
+let RV=null,rvPick='recent';
+const fPc=v=>v==null?'—':(v>0?'+':'')+v.toFixed(1)+'%';
+const ACT={buy:['buy','Buy at open'],sell:['sell','Sell at open'],trim:['trim','Sell ⅓ at open'],watch:['watch','Watch: day 1'],hold:['hold','Hold']};
+const WHY={stop:'stop hit',time:'30-day limit'};
+function rvStatsRow(name,sub,s){if(!s||!s.n)return `<tr><td><b>${name}</b> <span class="mute">${sub}</span></td><td class="num" colspan="9">no finished trades yet</td></tr>`;
+  const f=s.fwd||{};return `<tr><td><b>${name}</b> <span class="mute">${sub}</span></td><td class="num">${s.n}</td><td class="num">${s.win}%</td>
+  <td class="num" style="font-weight:700;color:${s.mean>0?'var(--up)':'var(--down)'}">${fPc(s.mean)}</td><td class="num">${fPc(s.median)}</td>
+  <td class="num">${fPc(s.avg_win)} / ${fPc(s.avg_loss)}</td><td class="num">${s.pf??'—'}</td><td class="num">${s.big}%</td><td class="num">${s.hold??'—'}</td>
+  <td class="num">${fPc(f['5'])} · ${fPc(f['10'])} · ${fPc(f['20'])}</td></tr>`}
+function rvRender(){
+  const R=RV;if(!R){$('#rv-verdict').innerHTML='<span class="mute">The first backtest hasn\'t run yet. It runs after the next US close.</span>';return}
+  const c=R.variants.confirmed,v=c.verdict;
+  $('#rv-verdict').className='box verdict '+v.tone;
+  $('#rv-verdict').innerHTML=`<p class="lab">${esc(v.label)}</p><p style="margin:0">${esc(v.text)}</p>`;
+  const halves=(c.halves||[]).map((h,i)=>`${i?'newer':'older'} half (${dmy(h.frm)} – ${dmy(h.to)}): ${h.n} trades, ${fPc(h.mean)} average, ${h.win}% winners`).join('; ');
+  $('#rv-stats').innerHTML=`<div style="overflow-x:auto"><table class="audit" style="max-width:none"><thead><tr><th>Rules</th><th class="num">Trades</th><th class="num">Winners</th><th class="num">Avg trade</th><th class="num">Median</th><th class="num">Avg win / loss</th><th class="num" title="Total won ÷ total lost">Profit factor</th><th class="num">+50% or more</th><th class="num">Days held</th><th class="num" title="Median close-to-close change 5, 10 and 20 sessions after buying, ignoring the stops">Plain hold 5 · 10 · 20d</th></tr></thead><tbody>
+  ${rvStatsRow('Reversal, confirmed','the signal: two up days',c)}${rvStatsRow('Reversal, day 1 only','buy the first day, no confirmation',R.variants.day1)}${rvStatsRow('Random crushed stock','same filters, no reversal, same exits',R.baseline)}</tbody></table></div>
+  <p class="small" style="margin:10px 0 0">${halves?`<b>Stable over time?</b> ${halves}.`:'Not enough trades to split by time yet.'}</p>
+  <p class="mute small" style="margin:6px 0 0">${R.universe} liquid US small caps, signals from ${dmy(R.span?.[0])} to ${dmy(R.span?.[1])}. Results are per trade after ${R.rules.cost_pct}% costs, bought and sold at the next open. Survivors only: companies delisted in that time are missing, which flatters every row, the random one included.</p>`;
+  const L=R.live||[];
+  $('#rv-live tbody').innerHTML=L.length?L.map(r=>{const a=ACT[r.status]||ACT.hold;
+    return `<tr><td><span class="st ${a[0]}">${a[1]}</span>${r.status==='sell'&&r.why?` <span class="mute small">${WHY[r.why]||''}</span>`:''}${r.trimmed&&r.status==='hold'?' <span class="mute small">⅓ already sold</span>':''}</td>
+    <td><a class="tk tkn" href="https://finance.yahoo.com/quote/${encodeURIComponent(r.t)}" target="_blank" rel="noopener">${esc(r.t)}</a><span class="nm">${esc(r.name)}</span></td>
+    <td class="num">${dmy(r.sig)}</td><td class="r num">${r.entry?fP(r.entry):'<span class="mute">next open</span>'}</td><td class="r num">${fP(r.price)}${r.day!=null?` <span class="mute small">${fPc(r.day)} today</span>`:''}</td>
+    <td class="r">${r.gain!=null?pct(r.gain):'<span class="mute">—</span>'}</td><td class="r num">${r.stop!=null?fP(r.stop):'—'}</td><td class="r num">${r.held??'—'}</td><td>${r.spark?spark(r.spark):''}</td></tr>`}).join('')
+    :'<tr><td colspan="9"><div class="empty">No signals and no open positions right now. That is normal: the setup is rare.</div></td></tr>';
+  const cs=(R.case||{}).BYND||[];
+  $('#rv-case').innerHTML=cs.length?`<table class="audit" style="max-width:none"><thead><tr><th>Signal</th><th>Bought</th><th class="num">At</th><th>Sold</th><th class="num">At</th><th class="num">Result</th></tr></thead><tbody>${cs.map(t=>`<tr><td>${dmy(t.sig)}</td><td>${t.in?dmy(t.in):'next open'}</td><td class="num">${t.px?fP(t.px):'—'}</td><td>${t.out?dmy(t.out)+` <span class="mute">(${WHY[t.why]||''})</span>`:'<b>still holding</b>'}</td><td class="num">${t.exit?fP(t.exit):'—'}</td><td class="num">${t.ret!=null?pct(t.ret):'—'}</td></tr>`).join('')}</tbody></table>
+    <p class="mute small" style="margin:8px 0 0">The rules don't buy the bottom: they wait for a heavy-volume up day near the lows and a second up day, then buy at the next open. That gives up the first leg of the move in exchange for skipping most of the bounces that fail.</p>`
+    :'<span class="mute">The rules have not fired on BYND in the backtest window. They need a crushed stock, a heavy-volume +10% day near its lows and a second up day.</span>';
+  const ru=R.rules;
+  $('#rv-rules').innerHTML=`<ul style="margin:0">
+   <li><b>Crushed:</b> the previous close at least ${Math.round(ru.drawdown*100)}% below its 1-year high, with its 60-day low made in the last ${ru.low_window} sessions.</li>
+   <li><b>Turn (day 1):</b> closes up ${Math.round(ru.day_gain*100)}%+ on ${ru.vol_mult}× its 50-day volume, in the top ${Math.round((1-ru.close_pos)*100)}% of the day's range and above every close of the previous ${ru.breakout} sessions. At least $${ru.min_price.toFixed(2)} and $${(ru.min_dollar_vol/1e6).toFixed(0)}M traded.</li>
+   <li><b>Confirm (day 2):</b> closes higher again → buy at the next open.</li>
+   <li><b>Stop:</b> sell at the next open after any close below the highest close since buying minus ${ru.atr_mult}× the ${ru.atr_n}-day average daily range. It only ever moves up.</li>
+   <li><b>Trim:</b> the first close ${Math.round(ru.trim_gain*100)}%+ above the entry, sell a third at the next open. Let the rest ride the stop.</li>
+   <li><b>Time limit:</b> sell whatever is left after ${ru.max_hold} sessions.</li></ul>
+   <p class="mute small" style="margin:8px 0 0">${esc(R.rules_note)} If these numbers are changed to make the backtest look better, the backtest stops meaning anything.</p>`;
+  rvTrades();
+  const d=new Date(R.updated_at);
+  $('#rv-foot').textContent=`Backtest and signals as of the ${dmy(R.session)} US close (run ${dmy(R.updated_at)}, took ${R.seconds}s). Yahoo daily bars, split-adjusted. Hypothetical results, no real trades. Not investment advice.`;
+}
+function rvTrades(){
+  const L=(RV&&RV[rvPick])||[];
+  $$('[data-rvpick]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.rvpick===rvPick));
+  $('#rv-trades tbody').innerHTML=L.length?L.map(t=>`<tr><td class="tk tkn">${esc(t.t)}</td><td class="num">${dmy(t.sig)}</td><td class="num">${dmy(t.in)}</td><td class="r num">${fP(t.px)}</td><td class="num">${dmy(t.out)}</td><td class="r num">${fP(t.exit)}</td><td class="small">${WHY[t.why]||''}${t.trim?' · ⅓ trimmed':''}</td><td class="r">${pct(t.ret)}</td></tr>`).join('')
+    :'<tr><td colspan="8"><div class="empty">No finished trades yet.</div></td></tr>';
+}
+async function rvLoad(){try{const r=await fetch('data/reversals.json?v='+Date.now());RV=r.ok?await r.json():null}catch(e){RV=null}rvRender()}
+function tab(){const rev=location.hash==='#reversals';$('#tab-watch').hidden=rev;$('#tab-rev').hidden=!rev;
+  $$('[data-tab]').forEach(a=>a.setAttribute('aria-current',(a.dataset.tab==='rev')===rev?'page':'false'));
+  if(rev&&!RV)rvLoad()}
+window.addEventListener('hashchange',tab);
+document.addEventListener('click',e=>{const b=e.target.closest('[data-rvpick]');if(b){rvPick=b.dataset.rvpick;rvTrades()}
+  const a=e.target.closest('[data-tab="watch"]');if(a){e.preventDefault();history.pushState(null,'',location.pathname);tab()}});
+tab();
+
 async function load(first){
   const bust='?v='+Date.now();
   const [wl,live]=await Promise.all([fetch('data/watchlist.json'+bust).then(r=>r.json()),fetch('data/live.json'+bust).then(r=>r.ok?r.json():null).catch(()=>null)]);
@@ -551,7 +641,7 @@ async function load(first){
   build();if(first)chips();render();calendar();track();audit();paper();movers();freshness();alerts();
 }
 load(true).catch(e=>{$('#upd').textContent='Could not load data: '+e.message});
-setInterval(()=>{if(!document.hidden)load(false).catch(()=>{})},5*60e3);
+setInterval(()=>{if(!document.hidden){load(false).catch(()=>{});if(location.hash==="#reversals")rvLoad()}},5*60e3);
 setInterval(freshness,60e3);
 })();
 </script>
