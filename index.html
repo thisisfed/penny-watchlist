@@ -170,6 +170,16 @@ ul{margin:6px 0 0;padding-left:18px}li{margin:3px 0}
 .st{display:inline-block;font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;white-space:nowrap;border:1px solid var(--line)}
 .st.buy{background:var(--up);border-color:var(--up);color:#fff}.st.sell{background:var(--down);border-color:var(--down);color:#fff}
 .st.trim{background:var(--c);border-color:var(--c);color:#fff}.st.watch{border-color:var(--hot);color:var(--hot)}.st.hold{color:var(--ink)}
+.tier{display:inline-block;font-size:11px;font-weight:800;letter-spacing:.03em;text-transform:uppercase;padding:2px 8px;border-radius:999px;border:1px solid var(--line);white-space:nowrap}
+.tier.works{background:var(--up);border-color:var(--up);color:#fff}.tier.promising{border-color:var(--up);color:var(--up)}.tier.weak{border-color:var(--c);color:var(--c)}.tier.fails{color:var(--mute)}
+.sc{display:grid;grid-template-columns:minmax(260px,1fr) minmax(300px,1.1fr);gap:16px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin-bottom:12px}
+.sc.works{border-left:4px solid var(--up)}.sc.promising{border-left:4px solid var(--up)}
+.sc h3{margin:0 0 4px;font-size:16px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.chk{list-style:none;padding:0;margin:8px 0;font-size:13px}.chk li{margin:3px 0}.chk .y{color:var(--up);font-weight:700}.chk .n{color:var(--down);font-weight:700}
+.livebox{background:var(--card2);border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:13px;margin-top:8px}
+.tks{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}.tks span{font-family:'JetBrains Mono',monospace;font-size:11.5px;border:1px solid var(--line);border-radius:5px;padding:1px 5px;background:var(--card)}
+@media (max-width:800px){.sc{grid-template-columns:1fr}}
+#st-sum td,#st-sum th{position:static}
 #rv-live td,#rv-live th,#rv-trades td,#rv-trades th{position:static}
 footer{margin-top:28px;color:var(--mute);font-size:12px}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
@@ -189,7 +199,7 @@ footer{margin-top:28px;color:var(--mute);font-size:12px}
   </div>
 </header>
 
-<nav class="tabs" aria-label="Sections"><a href="#" data-tab="watch">Watchlist</a><a href="#reversals" data-tab="rev">Reversals<span class="new">NEW</span></a></nav>
+<nav class="tabs" aria-label="Sections"><a href="#" data-tab="watch">Watchlist</a><a href="#reversals" data-tab="rev">Reversals</a><a href="#strategies" data-tab="strat">Strategies<span class="new">NEW</span></a></nav>
 
 <div class="note"><b>Risk first.</b> Robinhood UK sells US exchange-listed shares only (no OTC), and availability doesn't follow a published rule: check each ticker in the app. Most moves at this price round-trip within days, and many of these companies fund themselves by selling stock into exactly those spikes. Prices are delayed. The squeeze meter measures how trapped short sellers could get, not whether a company is worth owning, and its inputs lag: check the confidence dot. Not investment advice.</div>
 
@@ -278,6 +288,24 @@ footer{margin-top:28px;color:var(--mute);font-size:12px}
 </ul></div>
 
 <p class="mute small" id="errs"></p>
+</div>
+
+<div id="tab-strat" hidden>
+<p class="lede" style="margin-top:14px">Eight well-known trading patterns from published research, written down with fixed settings before any of them was run, then tested on 2012–2019 and again on 2020–today. Any stock, any price: the S&amp;P 500 and SPY. A pattern only counts as working if it beats a simple benchmark on risk-adjusted return in both periods, beats cash recently, and the edge is too consistent to be luck, with the bar raised because eight were tried at once.</p>
+<h2 style="margin-top:18px">Scorecard</h2>
+<div class="box" id="st-verdict"><span class="mute">Loading…</span></div>
+<div class="tw" style="max-height:none;margin-top:10px"><table id="st-sum"><thead><tr><th>Pattern</th><th>Result</th><th class="r" title="Sharpe ratio: return above cash per unit of risk. Strategy vs benchmark.">Sharpe 2012–19</th><th class="r">Sharpe 2020–now</th><th class="r">Yearly return 2020–now</th><th class="r">Worst fall</th><th class="r" title="Share of block-bootstrap resamples in which the strategy beat its benchmark">Not luck?</th><th class="r">Time invested</th></tr></thead><tbody></tbody></table></div>
+<h2>Each pattern, and what it says today</h2>
+<div id="st-cards"></div>
+<h2>How to read this</h2>
+<div class="box"><ul style="margin:0">
+<li><b>Benchmarks:</b> stock patterns are compared with holding every S&amp;P 500 stock equally; SPY patterns with simply holding SPY.</li>
+<li><b>Sharpe ratio</b> = return above cash divided by how much it swings. Above the benchmark means more return for the risk taken, even if the yearly return is lower.</li>
+<li><b>Realistic fills:</b> every decision is taken on a close and filled at the next open, with <span id="st-costs"></span> per trade each way. Idle money earns the 3-month T-bill rate.</li>
+<li><b>Survivorship:</b> the stock list is today's S&amp;P 500, so companies that fell out since 2012 are missing. That flatters the stock patterns and their benchmark alike. The SPY patterns don't have this problem.</li>
+<li><b>Buying SPY from the UK:</b> UK retail investors usually can't buy US-listed ETFs like SPY (no key information document). The same signals can be applied to a UK-listed S&amp;P 500 tracker on another platform; Robinhood UK sells individual US shares only.</li>
+<li><b>No re-tuning.</b> <span id="st-note"></span> Changing the settings after seeing these results would make them meaningless.</li></ul></div>
+<p class="mute small" id="st-foot"></p>
 </div>
 
 <div id="tab-rev" hidden>
@@ -626,9 +654,51 @@ function rvTrades(){
     :'<tr><td colspan="8"><div class="empty">No finished trades yet.</div></td></tr>';
 }
 async function rvLoad(){try{const r=await fetch('data/reversals.json?v='+Date.now());RV=r.ok?await r.json():null}catch(e){RV=null}rvRender()}
-function tab(){const rev=location.hash==='#reversals';$('#tab-watch').hidden=rev;$('#tab-rev').hidden=!rev;
-  $$('[data-tab]').forEach(a=>a.setAttribute('aria-current',(a.dataset.tab==='rev')===rev?'page':'false'));
-  if(rev&&!RV)rvLoad()}
+// ---------- strategies tab
+let ST=null;
+const TIER={works:'Works',promising:'Promising',weak:'Not proven',fails:'Fails'};
+const vs=(a,b,f)=>`<b style="color:${a!=null&&b!=null?(a>b?'var(--up)':'var(--down)'):'inherit'}">${f(a)}</b> <span class="mute">vs ${f(b)}</span>`;
+const f2=v=>v==null?'—':v.toFixed(2), fpc=v=>v==null?'—':(v>0?'+':'')+v.toFixed(1)+'%';
+function curveSVG(c,split){if(!c||!c.s||c.s.length<2)return '';const w=520,h=150,all=[...c.s,...c.b].map(Math.log),mn=Math.min(...all),mx=Math.max(...all),rg=mx-mn||1,N=c.s.length;
+  const xy=(v,i)=>`${(i/(N-1)*w).toFixed(1)},${(h-6-(Math.log(v)-mn)/rg*(h-12)).toFixed(1)}`;
+  const si=c.d.findIndex(d=>d>=split),sx=si>0?(si/(N-1)*w).toFixed(1):null;
+  return `<svg viewBox="0 0 ${w} ${h+16}" width="100%" style="max-width:${w}px" role="img" aria-label="Growth of 1 dollar, strategy vs benchmark, log scale">
+   ${sx?`<rect x="${sx}" y="0" width="${(w-sx).toFixed(1)}" height="${h}" fill="var(--card2)"/><text x="${(+sx+4)}" y="12" font-size="10" fill="var(--mute)">unseen data →</text>`:''}
+   <polyline fill="none" stroke="var(--mute)" stroke-width="1.5" stroke-dasharray="4 3" points="${c.b.map(xy).join(' ')}"/>
+   <polyline fill="none" stroke="var(--ink)" stroke-width="2" points="${c.s.map(xy).join(' ')}"/>
+   <text x="0" y="${h+13}" font-size="10" fill="var(--mute)">${dmy(c.d[0])}</text><text x="${w}" y="${h+13}" font-size="10" fill="var(--mute)" text-anchor="end">${dmy(c.d[N-1])} · $1 → ${c.s[N-1].toFixed(2)} (benchmark ${c.b[N-1].toFixed(2)})</text></svg>
+   <div class="small mute"><span style="color:var(--ink)">━</span> strategy &nbsp; <span>╍</span> benchmark · log scale</div>`}
+function stLive(L){if(!L)return '';
+  if(L.kind==='single')return `<div class="livebox"><b>Today:</b> ${esc(L.text)}${L.values?`<div class="small mute" style="margin-top:4px">${Object.entries(L.values).map(([k,v])=>`${esc(k)} ${v}`).join(' · ')}</div>`:''}</div>`;
+  if(L.kind==='list')return `<div class="livebox"><b>Today:</b> ${esc(L.text)}${L.held?.length?`<div class="small" style="margin-top:6px">Held now:</div><div class="tks">${L.held.map(r=>`<span>${esc(r.t)} ${fP(r.price)}</span>`).join('')}</div>`:''}
+    ${L.now?.length?`<div class="small mute" style="margin-top:6px">If decided today:</div><div class="tks">${L.now.map(r=>`<span>${esc(r.t)}</span>`).join('')}</div>`:''}</div>`;
+  if(L.kind==='positions')return `<div class="livebox"><b>Today:</b> ${esc(L.text)}${L.rows?.length?`<div class="tks">${L.rows.slice(0,24).map(r=>`<span title="Signal ${dmy(r.sig)}${r.entry?', bought '+fP(r.entry):''}">${r.action==='buy'?'BUY ':''}${esc(r.t)}${r.gain!=null?' '+fpc(r.gain):''}</span>`).join('')}</div>`:''}</div>`;
+  return ''}
+function stRender(){
+  if(!ST){$('#st-verdict').innerHTML='<span class="mute">The first test run hasn\'t finished yet.</span>';return}
+  const L=ST.strategies,w=L.filter(x=>x.tier==='works'),pr=L.filter(x=>x.tier==='promising');
+  $('#st-verdict').className='box verdict '+(w.length?'up':pr.length?'c':'down');
+  $('#st-verdict').innerHTML=`<p class="lab">${w.length?`${w.length} of ${L.length} pass every test`:pr.length?`None passes every test; ${pr.length} come close`:`None of the ${L.length} passes`}</p><p style="margin:0">${w.length?`Passing: ${w.map(x=>esc(x.name)).join(', ')}. `:''}${pr.length?`Close (clears the normal 95% bar but not the raised one for testing ${L.length} at once): ${pr.map(x=>esc(x.name)).join(', ')}. `:''}${!w.length?(()=>{const best=[...L].sort((a,b)=>b.p-a.p)[0];return `Closest: <b>${esc(best.name)}</b> (${Math.round(best.p*100)}% of resamples beat the benchmark; ${ST.need}% needed). `})():''}Simply holding the benchmark was the better deal on risk for every pattern over the whole test. Past results on survivors and on one market; size anything you act on small.</p>`;
+  $('#st-sum tbody').innerHTML=L.map(x=>`<tr><td><a href="#st-${x.id}" class="tkn" style="text-decoration:none">${esc(x.name)}</a><span class="nm" style="max-width:none">${esc(x.freq)} · vs ${esc(x.bench)}</span></td><td><span class="tier ${x.tier}">${TIER[x.tier]}</span></td>
+   <td class="r num">${vs(x.dev.s.sharpe,x.dev.b.sharpe,f2)}</td><td class="r num">${vs(x.hold.s.sharpe,x.hold.b.sharpe,f2)}</td><td class="r num">${vs(x.hold.s.cagr,x.hold.b.cagr,fpc)}</td>
+   <td class="r num">${vs(x.full.s.maxdd,x.full.b.maxdd,v=>v==null?'—':v.toFixed(0)+'%')}</td><td class="r num">${Math.round(x.p*1000)/10}%</td><td class="r num">${x.exposure!=null?x.exposure+'%':'100%'}</td></tr>`).join('');
+  $('#st-cards').innerHTML=L.map(x=>`<section class="sc ${x.tier}" id="st-${x.id}"><div>
+    <h3>${esc(x.name)} <span class="tier ${x.tier}">${TIER[x.tier]}</span></h3>
+    <p style="margin:0 0 4px">${esc(x.idea)}</p><p class="mute small" style="margin:0">${esc(x.source)} · ${x.trades} ${x.freq==='daily'?'trades':x.freq==='weekly'?'weeks':'months'} · vs ${esc(x.bench)}</p>
+    <ul class="chk">${x.checks.map(c=>`<li><span class="${c[1]?'y':'n'}">${c[1]?'✓':'✗'}</span> ${esc(c[0])}</li>`).join('')}</ul>
+    <table class="audit" style="max-width:none"><thead><tr><th></th><th class="num">2012–19</th><th class="num">2020–now</th><th class="num">All</th></tr></thead><tbody>
+     <tr><td>Yearly return</td><td class="num">${vs(x.dev.s.cagr,x.dev.b.cagr,fpc)}</td><td class="num">${vs(x.hold.s.cagr,x.hold.b.cagr,fpc)}</td><td class="num">${vs(x.full.s.cagr,x.full.b.cagr,fpc)}</td></tr>
+     <tr><td>Sharpe</td><td class="num">${vs(x.dev.s.sharpe,x.dev.b.sharpe,f2)}</td><td class="num">${vs(x.hold.s.sharpe,x.hold.b.sharpe,f2)}</td><td class="num">${vs(x.full.s.sharpe,x.full.b.sharpe,f2)}</td></tr>
+     <tr><td>Worst fall</td><td class="num">${vs(x.dev.s.maxdd,x.dev.b.maxdd,v=>v==null?'—':v.toFixed(0)+'%')}</td><td class="num">${vs(x.hold.s.maxdd,x.hold.b.maxdd,v=>v==null?'—':v.toFixed(0)+'%')}</td><td class="num">${vs(x.full.s.maxdd,x.full.b.maxdd,v=>v==null?'—':v.toFixed(0)+'%')}</td></tr></tbody></table>
+    ${stLive(x.live)}</div><div>${curveSVG(x.curve,ST.split)}</div></section>`).join('');
+  $('#st-costs').textContent=`${ST.costs.stock}% (stocks) or ${ST.costs.etf}% (SPY)`;$('#st-note').textContent=ST.note;
+  $('#st-foot').textContent=`${ST.universe} S&P 500 stocks plus SPY, ${dmy(ST.start)} to ${dmy(ST.end)}. Rerun after every US close (last ${dmy(ST.session)}, ${ST.seconds}s). Yahoo daily bars, adjusted for splits and dividends. Hypothetical results. Not investment advice.`;
+}
+async function stLoad(){try{const r=await fetch('data/strategies.json?v='+Date.now());ST=r.ok?await r.json():null}catch(e){ST=null}stRender()}
+function tab(){const h=location.hash,k=h==='#reversals'?'rev':h==='#strategies'||h.startsWith('#st-')?'strat':'watch';
+  $('#tab-watch').hidden=k!=='watch';$('#tab-rev').hidden=k!=='rev';$('#tab-strat').hidden=k!=='strat';
+  $$('[data-tab]').forEach(a=>a.setAttribute('aria-current',a.dataset.tab===k?'page':'false'));
+  if(k==='rev'&&!RV)rvLoad();if(k==='strat'&&!ST)stLoad()}
 window.addEventListener('hashchange',tab);
 document.addEventListener('click',e=>{const b=e.target.closest('[data-rvpick]');if(b){rvPick=b.dataset.rvpick;rvTrades()}
   const a=e.target.closest('[data-tab="watch"]');if(a){e.preventDefault();history.pushState(null,'',location.pathname);tab()}});
@@ -641,7 +711,7 @@ async function load(first){
   build();if(first)chips();render();calendar();track();audit();paper();movers();freshness();alerts();
 }
 load(true).catch(e=>{$('#upd').textContent='Could not load data: '+e.message});
-setInterval(()=>{if(!document.hidden){load(false).catch(()=>{});if(location.hash==="#reversals")rvLoad()}},5*60e3);
+setInterval(()=>{if(!document.hidden){load(false).catch(()=>{});if(location.hash==="#reversals")rvLoad();if(location.hash==="#strategies")stLoad()}},5*60e3);
 setInterval(freshness,60e3);
 })();
 </script>

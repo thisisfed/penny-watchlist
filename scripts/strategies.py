@@ -37,6 +37,7 @@ N_TESTS = 8
 ALPHA = 0.05
 BOOT = 2000
 SEED = 11
+VERSION = 2          # bump when the code changes so the next run recomputes even within a session
 NOTE = "Candidates and parameters fixed 05 12 2026, before the first run. Not to be tuned on these results."
 
 CANDIDATES = [
@@ -437,17 +438,21 @@ def live_periodic(cid, dec, f, idx, C, spy, spy_up):
     d = len(idx) - 1
     names = f(d)
     last_dec = dec[-1]
+    nxt = idx[-1] + pd.offsets.BDay(1)
+    same = (nxt.to_period("M") == idx[-1].to_period("M")) if cid != "reversal" else (nxt.to_period("W-FRI") == idx[-1].to_period("W-FRI"))
+    if last_dec == d and same and len(dec) > 1:   # today isn't a real period end: the live holding came from the one before
+        last_dec = dec[-2]
     held = f(last_dec)
     freq = "week" if cid == "reversal" else "month"
     if cid in ("trend",):
         return {"kind": "single", "state": "hold" if spy_up[d] else "cash",
-                "text": (f"SPY closed above its 200-day average: hold it. " if spy_up[d] else "SPY is below its 200-day average: T-bills / cash. ")
-                        + f"Checked at each month end; current {freq} decided on {idx[last_dec]:%d %m %Y}: {'SPY' if held else 'cash'}.",
+                "text": f"Decided at the {idx[last_dec]:%d %m %Y} month end: {'hold SPY' if held else 'T-bills / cash'} this month. "
+                        + f"As of the last close SPY is {'above' if spy_up[d] else 'below'} its 200-day average; the next check is at the month end.",
                 "values": {"SPY": round(float(spy.iloc[-1]), 2), "200-day avg": round(float(sma(spy, 200).iloc[-1]), 2)}}
     px = lambda t: round(float(C[t].iloc[-1]), 2)
     return {"kind": "list", "held": [{"t": t, "price": px(t)} for t in held], "decided": idx[last_dec].strftime("%Y-%m-%d"),
             "now": [{"t": t, "price": px(t)} for t in names],
-            "text": (f"Holding since the open after {idx[last_dec]:%d %m %Y}." if held else "In cash this month (SPY was below its 200-day average).")
+            "text": (f"Holding since the open after {idx[last_dec]:%d %m %Y}." if held else f"In cash since the open after {idx[last_dec]:%d %m %Y} (SPY was below its 200-day average).")
                     + f" Rebalanced at the open after each {freq} end; 'if decided today' shows how the list looks now."}
 
 
@@ -501,7 +506,7 @@ def main():
         prev = json.loads(OUT.read_text())
     except (OSError, ValueError):
         prev = {}
-    if not (force or is_mock) and prev.get("session") == session:
+    if not (force or is_mock) and prev.get("session") == session and prev.get("version") == VERSION:
         print(f"strategies: already done for {session}, skipping")
         return
     errors: list[str] = []
@@ -525,7 +530,7 @@ def main():
             return
     res = run(D, irx, errors)
     tiers = {k: v["tier"] for k, v in res.items()}
-    out = {"session": session, "updated_at": now.isoformat(timespec="seconds"), "note": NOTE, "split": SPLIT,
+    out = {"version": VERSION, "session": session, "updated_at": now.isoformat(timespec="seconds"), "note": NOTE, "split": SPLIT,
            "universe": universe, "costs": {"stock": STOCK_COST * 100, "etf": ETF_COST * 100},
            "need": round((1 - ALPHA / N_TESTS) * 100, 3), "start": str(D["Close"].index[260].date()),
            "end": str(D["Close"].index[-1].date()), "strategies": [res[c["id"]] for c in CANDIDATES if c["id"] in res],
